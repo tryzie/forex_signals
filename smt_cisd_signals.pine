@@ -1,41 +1,43 @@
 //@version=6
 // ============================================================================
-//  SMT + CISD Signals  —  EURUSD vs DXY / USDX
+//  SMT + CISD Signals  —  EURUSD vs USDX (Pepperstone)
 //
-//  Model
-//    1. EURUSD sweeps the PREVIOUS higher-timeframe (HTF) candle's high or low.
-//    2. SMT: the dollar indices fail to make the matching opposite sweep
-//       (EURUSD is inversely correlated to DXY / USDX):
-//         - EURUSD takes the HTF HIGH  -> DXY / USDX must NOT take their HTF LOW
-//         - EURUSD takes the HTF LOW   -> DXY / USDX must NOT take their HTF HIGH
-//    3. CISD on the entry timeframe confirms the entry:
-//         - Sell: a candle CLOSES below the open of the run of consecutive
-//                 bullish candles that made the sweep high.
-//         - Buy : a candle CLOSES above the open of the run of consecutive
-//                 bearish candles that made the sweep low.
-//    4. Stop = beyond the sweep extreme (+ buffer).
-//       Target = the opposite end of the previous HTF candle.
+//  EURUSD and USDX are negatively correlated. Within the current higher-timeframe
+//  (HTF) candle, an SMT is when EXACTLY ONE of the pair takes its previous HTF level:
+//
+//    Bearish SMT (sell EURUSD)
+//      - USDX takes its previous HTF LOW  but EURUSD does NOT take its previous HTF HIGH, or
+//      - EURUSD takes its previous HTF HIGH but USDX does NOT take its previous HTF LOW.
+//    Bullish SMT (buy EURUSD)
+//      - USDX takes its previous HTF HIGH but EURUSD does NOT take its previous HTF LOW, or
+//      - EURUSD takes its previous HTF LOW  but USDX does NOT take its previous HTF HIGH.
+//    If both take their levels, the dollar confirms the move: no SMT.
+//
+//  Entry: CISD on the entry timeframe while the SMT is active
+//    Sell: a candle CLOSES below the open of the run of consecutive bullish candles
+//          that made EURUSD's high of the current HTF candle.
+//    Buy : a candle CLOSES above the open of the run of consecutive bearish candles
+//          that made EURUSD's low of the current HTF candle.
+//  Stop = beyond that high / low (+ buffer). Target = previous HTF low (sell) / high (buy).
 //
 //  Timeframe alignment (picked automatically from the chart timeframe)
-//    Chart Daily  -> Monthly sweep  + Daily CISD
-//    Chart 4H     -> Weekly sweep   + 4H CISD
-//    Chart 1H     -> Daily sweep    + 1H CISD
-//    Chart 15m    -> 4H sweep       + 15m CISD
+//    Chart Daily -> Monthly SMT + Daily CISD
+//    Chart 4H    -> Weekly SMT  + 4H CISD
+//    Chart 1H    -> Daily SMT   + 1H CISD
+//    Chart 15m   -> 4H SMT      + 15m CISD
 //
 //  Put it on PEPPERSTONE:EURUSD. Signals only — it never places orders.
 // ============================================================================
-indicator("SMT + CISD Signals (EURUSD vs DXY / USDX)", shorttitle = "SMT-CISD", overlay = true,
+indicator("SMT + CISD Signals (EURUSD vs USDX)", shorttitle = "SMT-CISD", overlay = true,
      max_bars_back = 500, max_lines_count = 500, max_labels_count = 500)
 
 // ───────────────────────────── Inputs ─────────────────────────────
-string G_SYM = "Dollar indices"
-string dxySym  = input.symbol("TVC:DXY", "DXY symbol", group = G_SYM, display = display.none)
+string G_SYM = "Dollar index"
 string usdxSym = input.symbol("PEPPERSTONE:USDX", "USDX symbol", group = G_SYM, display = display.none)
 
 string G_MODEL = "Model"
-string smtMode   = input.string("Both must diverge", "SMT requires", options = ["Both must diverge", "Either diverges"], group = G_MODEL, display = display.none)
 int    cisdLook  = input.int(30, "CISD look-back (bars)", minval = 3, maxval = 200, group = G_MODEL,
-     tooltip = "How far back to search for the run of candles that delivered price into the sweep.", display = display.none)
+     tooltip = "How far back to search for the run of candles that delivered price into the high / low.", display = display.none)
 float  slBufPips = input.float(1.0, "Stop buffer beyond sweep (pips)", minval = 0, step = 0.1, group = G_MODEL, display = display.none)
 float  minRR     = input.float(0.0, "Minimum reward:risk (0 = off)", minval = 0, step = 0.1, group = G_MODEL, display = display.none)
 
@@ -52,7 +54,7 @@ string whSecret  = input.string("change-me", "Webhook secret", group = G_ALERT,
      tooltip = "Must match <WEBHOOK><SECRET> in the bot's conf.xml.", display = display.none)
 
 string G_VIS = "Display"
-bool showSmt    = input.bool(true, "Mark SMT sweeps (swept high / low)", group = G_VIS, display = display.none)
+bool showSmt    = input.bool(true, "Mark SMT (EURUSD high / low of the divergence)", group = G_VIS, display = display.none)
 bool showLevels = input.bool(false, "Show previous HTF high / low on every candle", group = G_VIS, display = display.none)
 bool showCisd   = input.bool(true, "Show live CISD level", group = G_VIS, display = display.none)
 bool showTable  = input.bool(true, "Show status panel", group = G_VIS, display = display.none)
@@ -93,11 +95,9 @@ string reqTf       = tfSupported ? htf : timeframe.period
 // ───────────────────────────── Data ─────────────────────────────
 // Previous (completed) HTF candle high / low — non-repainting form.
 [eurPH, eurPL] = request.security(syminfo.tickerid, reqTf, [high[1], low[1]], lookahead = barmerge.lookahead_on)
-[dxyPH, dxyPL] = request.security(dxySym, reqTf, [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [usdPH, usdPL] = request.security(usdxSym, reqTf, [high[1], low[1]], lookahead = barmerge.lookahead_on)
 
-// Dollar index candles on the chart (entry) timeframe.
-[dxyH, dxyL] = request.security(dxySym, timeframe.period, [high, low])
+// USDX candles on the chart (entry) timeframe.
 [usdH, usdL] = request.security(usdxSym, timeframe.period, [high, low])
 
 float pip = syminfo.mintick * 10
@@ -145,122 +145,108 @@ f_px(float v) => na(v) ? "-" : str.tostring(v, format.mintick)
 // ─────────────────── Running extremes of the current HTF candle ───────────────────
 bool newPeriod = timeframe.change(reqTf)
 
-var float eurHi = na
-var float eurLo = na
-var float dxyHi = na
-var float dxyLo = na
-var float usdHi = na
-var float usdLo = na
+var float eurHi    = na
+var float eurLo    = na
+var int   eurHiBar = na
+var int   eurLoBar = na
+var float usdHi    = na
+var float usdLo    = na
+var int   periodStart = na
 
-var bool  bearSeen = false
-var bool  bullSeen = false
 var bool  bearDone = false
 var bool  bullDone = false
 var float bearLvl  = na
 var float bullLvl  = na
 
-if newPeriod
-    eurHi    := high
-    eurLo    := low
-    dxyHi    := dxyH
-    dxyLo    := dxyL
-    usdHi    := usdH
-    usdLo    := usdL
-    bearSeen := false
-    bullSeen := false
-    bearDone := false
-    bullDone := false
-    bearLvl  := na
-    bullLvl  := na
+if newPeriod or na(eurHi)
+    eurHi       := high
+    eurLo       := low
+    eurHiBar    := bar_index
+    eurLoBar    := bar_index
+    usdHi       := usdH
+    usdLo       := usdL
+    periodStart := bar_index
+    bearDone    := false
+    bullDone    := false
 else
-    eurHi := f_max(eurHi, high)
-    eurLo := f_min(eurLo, low)
-    dxyHi := f_max(dxyHi, dxyH)
-    dxyLo := f_min(dxyLo, dxyL)
+    if high >= eurHi
+        eurHi    := high
+        eurHiBar := bar_index
+    if low <= eurLo
+        eurLo    := low
+        eurLoBar := bar_index
     usdHi := f_max(usdHi, usdH)
     usdLo := f_min(usdLo, usdL)
 
-// ─────────────────────────── Sweep + SMT ───────────────────────────
-bool bearSweep = tfSupported and eurHi > eurPH     // EURUSD took previous HTF high
-bool bullSweep = tfSupported and eurLo < eurPL     // EURUSD took previous HTF low
+// ─────────────────────────── SMT ───────────────────────────
+bool eurTookHigh = tfSupported and eurHi > eurPH
+bool eurTookLow  = tfSupported and eurLo < eurPL
+bool usdTookHigh = tfSupported and usdHi > usdPH
+bool usdTookLow  = tfSupported and usdLo < usdPL
 
-bool dxyHeldLow  = dxyLo >= dxyPL                  // DXY failed to take its HTF low
-bool usdHeldLow  = usdLo >= usdPL
-bool dxyHeldHigh = dxyHi <= dxyPH                  // DXY failed to take its HTF high
-bool usdHeldHigh = usdHi <= usdPH
+// Exactly one of the pair took its level (they are negatively correlated).
+bool smtBear = (usdTookLow and not eurTookHigh) or (eurTookHigh and not usdTookLow)
+bool smtBull = (usdTookHigh and not eurTookLow) or (eurTookLow and not usdTookHigh)
 
-bool needBoth = smtMode == "Both must diverge"
-bool smtBear  = bearSweep and (needBoth ? (dxyHeldLow and usdHeldLow) : (dxyHeldLow or usdHeldLow))
-bool smtBull  = bullSweep and (needBoth ? (dxyHeldHigh and usdHeldHigh) : (dxyHeldHigh or usdHeldHigh))
-
-bool bearSweepNow = bearSweep and not bearSeen
-bool bullSweepNow = bullSweep and not bullSeen
-if bearSweepNow
-    bearSeen := true
-if bullSweepNow
-    bullSeen := true
+string bearWhy = usdTookLow ? "USDX took prev " + htfName + " low, EURUSD failed to take the high" : "EURUSD took prev " + htfName + " high, USDX failed to take the low"
+string bullWhy = usdTookHigh ? "USDX took prev " + htfName + " high, EURUSD failed to take the low" : "EURUSD took prev " + htfName + " low, USDX failed to take the high"
 
 // ─────────────────────────── CISD levels ───────────────────────────
+// Re-anchored every time EURUSD makes a new high / low of the current HTF candle.
 float bearLvlNow = f_bearCisdLevel(cisdLook)
 float bullLvlNow = f_bullCisdLevel(cisdLook)
-
-// Re-anchor the CISD level every time the sweep extends to a new extreme.
-if bearSweep and high >= eurHi
+if eurHiBar == bar_index
     bearLvl := bearLvlNow
-if bullSweep and low <= eurLo
+if eurLoBar == bar_index
     bullLvl := bullLvlNow
 
-// ─────────────── SMT markers: only where EURUSD swept and both indices held ───────────────
-var int   periodStart = na
+// ─────────────── SMT markers: on EURUSD's high / low of the divergence ───────────────
 var label bearMk = na
 var line  bearLn = na
 var label bullMk = na
 var line  bullLn = na
 
 if newPeriod
-    periodStart := bar_index
-    bearMk := na          // keep the old markers on the chart; start fresh for the new HTF candle
+    bearMk := na          // keep previous markers on the chart; start fresh for the new HTF candle
     bearLn := na
     bullMk := na
     bullLn := na
 
-f_smtTip(string side, float eurExt, float eurLvl, float dxyExt, float dxyLvl, float usdExt, float usdLvl) =>
-    string held = side == "bear" ? "low" : "high"
-    htfName + " " + (side == "bear" ? "high" : "low") + " swept with SMT" +
-         "\nEURUSD " + f_px(eurExt) + " vs prev " + f_px(eurLvl) +
-         "\nDXY " + held + " held: " + f_px(dxyExt) + " vs prev " + f_px(dxyLvl) +
-         "\nUSDX " + held + " held: " + f_px(usdExt) + " vs prev " + f_px(usdLvl)
+f_tip(string why, string lvlName, float lvl, float usdExt, float usdLvl) =>
+    why + "\nEURUSD prev " + htfName + " " + lvlName + ": " + f_px(lvl) +
+         "\nUSDX extreme " + f_px(usdExt) + " vs prev " + f_px(usdLvl)
+
+f_mark(label mk, line ln, int x, float y, bool bear, string tip, float lvl) =>
+    label m = mk
+    line  l = ln
+    if na(m)
+        m := label.new(x, y, "SMT", style = bear ? label.style_label_down : label.style_label_up,
+             color = color.new(bear ? colBear : colBull, 20), textcolor = color.white, size = size.tiny, tooltip = tip)
+        l := line.new(nz(periodStart, x), lvl, bar_index, lvl, color = color.new(bear ? colBear : colBull, 30),
+             style = line.style_dotted, width = 1)
+    else
+        label.set_xy(m, x, y)
+        label.set_tooltip(m, tip)
+        line.set_x2(l, bar_index)
+    [m, l]
 
 if showSmt and tfSupported
-    // Bearish SMT: follow EURUSD's new highs while DXY / USDX still hold their lows.
-    if smtBear and not bearDone and high >= eurHi
-        string tip = f_smtTip("bear", eurHi, eurPH, dxyLo, dxyPL, usdLo, usdPL)
-        if na(bearMk)
-            bearMk := label.new(bar_index, high, "SMT", style = label.style_label_down, color = color.new(colBear, 20),
-                 textcolor = color.white, size = size.tiny, tooltip = tip)
-            bearLn := line.new(nz(periodStart, bar_index), eurPH, bar_index, eurPH, color = color.new(colBear, 30), style = line.style_dotted, width = 1)
-        else
-            label.set_xy(bearMk, bar_index, high)
-            label.set_tooltip(bearMk, tip)
-            line.set_x2(bearLn, bar_index)
-    // A dollar index took its level before any entry: the divergence is gone, remove the marker.
-    if bearSweep and not smtBear and not bearDone and not na(bearMk)
+    if smtBear and not bearDone
+        [m, l] = f_mark(bearMk, bearLn, eurHiBar, eurHi, true, f_tip(bearWhy, "high", eurPH, usdLo, usdPL), eurPH)
+        bearMk := m
+        bearLn := l
+    else if not smtBear and not bearDone and not na(bearMk)
+        // Both took their levels before an entry: the divergence is gone.
         label.delete(bearMk)
         line.delete(bearLn)
         bearMk := na
         bearLn := na
 
-    if smtBull and not bullDone and low <= eurLo
-        string tip = f_smtTip("bull", eurLo, eurPL, dxyHi, dxyPH, usdHi, usdPH)
-        if na(bullMk)
-            bullMk := label.new(bar_index, low, "SMT", style = label.style_label_up, color = color.new(colBull, 20),
-                 textcolor = color.white, size = size.tiny, tooltip = tip)
-            bullLn := line.new(nz(periodStart, bar_index), eurPL, bar_index, eurPL, color = color.new(colBull, 30), style = line.style_dotted, width = 1)
-        else
-            label.set_xy(bullMk, bar_index, low)
-            label.set_tooltip(bullMk, tip)
-            line.set_x2(bullLn, bar_index)
-    if bullSweep and not smtBull and not bullDone and not na(bullMk)
+    if smtBull and not bullDone
+        [m, l] = f_mark(bullMk, bullLn, eurLoBar, eurLo, false, f_tip(bullWhy, "low", eurPL, usdHi, usdPH), eurPL)
+        bullMk := m
+        bullLn := l
+    else if not smtBull and not bullDone and not na(bullMk)
         label.delete(bullMk)
         line.delete(bullLn)
         bullMk := na
@@ -294,23 +280,24 @@ if barstate.isconfirmed and array.size(tDir) > 0
 float entry = close
 int   htfOpenTime = time(reqTf)   // evaluated globally (not inside the conditionally-called f_signal)
 
+// CISD = the close that crosses the level while the SMT is active.
 float sellSl = eurHi + slBufPips * pip
 float sellTp = eurPL
 float sellRR = (entry - sellTp) / math.max(sellSl - entry, syminfo.mintick)
-bool  sellCisd = smtBear and not bearDone and not na(bearLvl) and close < bearLvl and barstate.isconfirmed
+bool  sellCisd = smtBear and not bearDone and not na(bearLvl) and close < bearLvl and close[1] >= bearLvl and barstate.isconfirmed
 bool  sellSig  = sellCisd and sellTp < entry and (minRR <= 0 or sellRR >= minRR)
 
 float buySl = eurLo - slBufPips * pip
 float buyTp = eurPH
 float buyRR = (buyTp - entry) / math.max(entry - buySl, syminfo.mintick)
-bool  buyCisd = smtBull and not bullDone and not na(bullLvl) and close > bullLvl and barstate.isconfirmed
+bool  buyCisd = smtBull and not bullDone and not na(bullLvl) and close > bullLvl and close[1] <= bullLvl and barstate.isconfirmed
 bool  buySig  = buyCisd and buyTp > entry and (minRR <= 0 or buyRR >= minRR)
 
-f_signal(int dir, float sl, float tp, float rr) =>
+f_signal(int dir, float sl, float tp, float rr, string why) =>
     float  lots   = f_lots(entry, sl)
     string side   = dir < 0 ? "SELL" : "BUY"
-    string swept  = htfName + (dir < 0 ? " high" : " low") + " swept"
-    string detail = side + " " + syminfo.ticker + " | " + swept + " + SMT (DXY/USDX held) + " + entryName + " CISD" +
+    string detail = side + " " + syminfo.ticker + " | " + htfName + " SMT + " + entryName + " CISD" +
+         "\n" + why +
          "\nEntry " + f_px(entry) + "  SL " + f_px(sl) + "  TP " + f_px(tp) +
          "\nRR 1:" + str.tostring(rr, "#.##") + "  Lots " + str.tostring(lots, "#.##") +
          " (" + str.tostring(riskPct, "#.##") + "% of " + str.tostring(acctBal, "#") + ")"
@@ -319,6 +306,7 @@ f_signal(int dir, float sl, float tp, float rr) =>
          ',"side":"' + side + '"' +
          ',"model":"' + htfName + '"' +
          ',"entry_tf":"' + entryName + '"' +
+         ',"smt":"' + why + '"' +
          ',"entry":' + str.tostring(entry, "0.######") +
          ',"sl":' + str.tostring(sl, "0.######") +
          ',"tp":' + str.tostring(tp, "0.######") +
@@ -339,14 +327,14 @@ f_signal(int dir, float sl, float tp, float rr) =>
 
 if sellSig
     bearDone := true
-    f_signal(-1, sellSl, sellTp, sellRR)
+    f_signal(-1, sellSl, sellTp, sellRR, bearWhy)
     array.push(tDir, -1)
     array.push(tSl, sellSl)
     array.push(tTp, sellTp)
 
 if buySig
     bullDone := true
-    f_signal(1, buySl, buyTp, buyRR)
+    f_signal(1, buySl, buyTp, buyRR, bullWhy)
     array.push(tDir, 1)
     array.push(tSl, buySl)
     array.push(tTp, buyTp)
@@ -361,7 +349,7 @@ plot(showCisd and smtBear and not bearDone ? bearLvl : na, "Bearish CISD level",
 plot(showCisd and smtBull and not bullDone ? bullLvl : na, "Bullish CISD level", color = colCisd, style = plot.style_linebr, linewidth = 1, display = display.pane)
 
 // ─────────────────────────── Status panel ───────────────────────────
-var table tbl = table.new(position.bottom_right, 2, 9, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
+var table tbl = table.new(position.bottom_right, 2, 10, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
 
 f_row(int r, string k, string v, color c) =>
     table.cell(tbl, 0, r, k, text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
@@ -369,10 +357,10 @@ f_row(int r, string k, string v, color c) =>
 
 if showTable and barstate.islast
     color w = color.white
-    f_row(0, "Model", tfSupported ? htfName + " sweep -> " + entryName + " CISD" : "Use a D, 4H, 1H or 15m chart", tfSupported ? w : colBear)
-    f_row(1, "Prev " + htfName + " H / L", f_px(eurPH) + " / " + f_px(eurPL), w)
-    f_row(2, syminfo.ticker, f_status(eurHi, eurLo, eurPH, eurPL), w)
-    f_row(3, "DXY", f_status(dxyHi, dxyLo, dxyPH, dxyPL), w)
+    f_row(0, "Model", tfSupported ? htfName + " SMT -> " + entryName + " CISD" : "Use a D, 4H, 1H or 15m chart", tfSupported ? w : colBear)
+    f_row(1, "EURUSD prev H / L", f_px(eurPH) + " / " + f_px(eurPL), w)
+    f_row(2, "EURUSD", f_status(eurHi, eurLo, eurPH, eurPL), w)
+    f_row(3, "USDX prev H / L", f_px(usdPH) + " / " + f_px(usdPL), w)
     f_row(4, "USDX", f_status(usdHi, usdLo, usdPH, usdPL), w)
     string smtTxt = smtBear and smtBull ? "Bearish & bullish" : smtBear ? "Bearish (look to sell)" : smtBull ? "Bullish (look to buy)" : "None"
     f_row(5, "SMT", smtTxt, smtBear ? colBear : smtBull ? colBull : w)

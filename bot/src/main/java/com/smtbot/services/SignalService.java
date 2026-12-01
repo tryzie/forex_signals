@@ -236,11 +236,10 @@ public final class SignalService implements CTraderClient.Listener {
 
     static String signalText(Signal s) {
         String icon = s.side() == Signal.Side.BUY ? "🟢" : "🔴";
-        String swept = s.side() == Signal.Side.BUY ? "low" : "high";
         String lots = s.pineLots() != null ? String.format(Locale.ROOT, "%.2f", s.pineLots()) : "-";
         return icon + " <b>" + s.side() + " " + TelegramService.esc(s.symbol()) + "</b>\n"
-                + "Model: " + TelegramService.esc(cap(s.model())) + " " + swept + " swept + SMT (DXY &amp; USDX held) + "
-                + TelegramService.esc(s.entryTf()) + " CISD\n"
+                + "Model: " + TelegramService.esc(cap(s.model())) + " SMT + " + TelegramService.esc(s.entryTf()) + " CISD\n"
+                + (s.smt() == null || s.smt().isBlank() ? "" : "SMT: " + TelegramService.esc(s.smt()) + "\n")
                 + "Entry: <code>" + fmt(s.entry()) + "</code>\n"
                 + "SL: <code>" + fmt(s.stopLoss()) + "</code>\n"
                 + "TP: <code>" + fmt(s.takeProfit()) + "</code>\n"

@@ -1,4 +1,4 @@
-# SMT + CISD Bot (EURUSD vs DXY / USDX)
+# SMT + CISD Bot (EURUSD vs USDX)
 
 Two parts:
 
@@ -25,8 +25,19 @@ TradingView alert ──HTTPS──> nginx/Caddy :443 ──> Java bot :9010 ─
 | 1H | Daily |
 | 15m | 4H |
 
-**Sell:** EURUSD takes the previous HTF high → DXY **and** USDX both fail to take their previous HTF low (SMT) → an entry candle **closes** below the open of the bullish run that made the high (CISD). Stop = sweep high + buffer. Target = previous HTF low.
-**Buy:** the mirror image.
+EURUSD and USDX (Pepperstone) are negatively correlated. Within the current HTF candle, an **SMT** is when **exactly one** of the pair takes its previous HTF level:
+
+| Setup | SMT (either way round) |
+|---|---|
+| **Sell EURUSD** | USDX takes its previous HTF **low** but EURUSD fails to take its previous HTF **high**, or EURUSD takes the **high** but USDX fails to take the **low** |
+| **Buy EURUSD** | USDX takes its previous HTF **high** but EURUSD fails to take its previous HTF **low**, or EURUSD takes the **low** but USDX fails to take the **high** |
+
+If both take their levels, there is no SMT.
+
+**Entry (CISD):** while the SMT is active, an entry-timeframe candle **closes** through the open of the run of candles that made EURUSD's high (sell) or low (buy) of the current HTF candle.
+**Stop:** beyond that high or low. **Target:** previous HTF low (sell) or high (buy).
+
+Example: in May, USDX took April's low (97.595), but EURUSD failed to take April's high (1.18503). A daily CISD gave the sell, with the target at April's low (1.15042).
 
 Only one buy and one sell per HTF candle. Signals fire on closed candles only (no repainting).
 
@@ -133,7 +144,7 @@ Webhook URL: `https://signals.yourdomain.com/api/rest/webhook/tradingview`
 
 1. **Pine Editor** → paste `smt_cisd_signals.pine` → **Add to chart** on **PEPPERSTONE:EURUSD**.
 2. Indicator settings:
-   - Symbols: `TVC:DXY` and `PEPPERSTONE:USDX`
+   - USDX symbol: `PEPPERSTONE:USDX`
    - **Alert message format: JSON (webhook)**
    - **Webhook secret:** the same value as `<WEBHOOK><SECRET>` in conf.xml
 3. **Create alert** → Condition: this indicator → **Any alert() function call** → Notifications: **Webhook URL** = the URL above.

@@ -109,6 +109,10 @@ class CoreTest {
         assertEquals(Signal.Side.SELL, s.side());
         assertEquals("WEEKLY", s.model());
         assertEquals("EURUSD|WEEKLY|SELL|1700000000000", s.signalKey());
+        assertEquals("", s.smt());
+
+        String withSmt = ok.replace("\"entry_tf\":\"4H\",", "\"entry_tf\":\"4H\",\"smt\":\"USDX took prev Weekly low, EURUSD failed to take the high\",");
+        assertEquals("USDX took prev Weekly low, EURUSD failed to take the high", Signal.parse(m.readTree(withSmt), withSmt).smt());
 
         String bad = ok.replace("\"sl\":1.0900", "\"sl\":1.0800");
         assertThrows(IllegalArgumentException.class, () -> Signal.parse(m.readTree(bad), bad));

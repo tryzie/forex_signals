@@ -18,6 +18,7 @@ public record Signal(
         long htfTime,
         long barTime,
         long sentAt,
+        String smt,
         String rawJson) {
 
     public enum Side { BUY, SELL }
@@ -53,11 +54,13 @@ public record Signal(
         long htfTime = n.path("htf_time").asLong(0);
         long barTime = n.path("bar_time").asLong(0);
         long sentAt = n.path("sent_at").asLong(0);
+        String smt = n.path("smt").asText("").trim();
 
         // Column sizes in like_signals: longer values would fail the INSERT with a 500 + DB-error broadcast.
         maxLen("symbol", symbol, 20);
         maxLen("model", model, 20);
         maxLen("entry_tf", entryTf, 10);
+        maxLen("smt", smt, 200);
         if (!(rr >= 0 && rr < 1_000_000)) {
             throw new IllegalArgumentException("rr is out of range");
         }
@@ -70,7 +73,7 @@ public record Signal(
         if (side == Side.SELL && !(tp < entry && entry < sl)) {
             throw new IllegalArgumentException("SELL needs TP < entry < SL");
         }
-        return new Signal(symbol, side, model, entryTf, entry, sl, tp, rr, lots, htfTime, barTime, sentAt, rawJson);
+        return new Signal(symbol, side, model, entryTf, entry, sl, tp, rr, lots, htfTime, barTime, sentAt, smt, rawJson);
     }
 
     private static String text(JsonNode n, String field) {
