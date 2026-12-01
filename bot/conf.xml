@@ -12,8 +12,9 @@
     <HOST>localhost</HOST>
     <PORT>5432</PORT>
     <DATABASE_NAME TYPE="PLAIN">smt_bot</DATABASE_NAME>
-    <USERNAME TYPE="PLAIN">postgres</USERNAME>
-    <PASSWORD TYPE="PLAIN">change-me</PASSWORD>
+    <!-- Run scripts/setup_db.sh once: it creates the "bot" user with a random password and fills these in. -->
+    <USERNAME TYPE="PLAIN">bot</USERNAME>
+    <PASSWORD TYPE="PLAIN">RIwIMzXpAyJ0Qb6CUg3YssJ2</PASSWORD>
     <SHOW_SQL>false</SHOW_SQL>
     <SLING_RING>
       <INITIAL_POOL_SIZE VALUE="2"/>

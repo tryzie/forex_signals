@@ -86,12 +86,23 @@ The jar is `bot/target/smt-cisd-bot.jar`. Copy these to the server:
 /opt/smt-bot/conf.xml
 ```
 
-Create the database. Tables are created automatically on startup.
+Create the database user **`bot`** (run once, from the `bot` folder):
 ```bash
-sudo -u postgres createdb smt_bot
+sudo ./scripts/setup_db.sh
 ```
+This script:
+- creates the PostgreSQL user `bot` with a random 24-character password (LOGIN + CREATEDB, not a superuser);
+- writes the username and password into `conf.xml` as `TYPE="PLAIN"`.
 
-Edit `conf.xml`: DB credentials, webhook `SECRET`, Telegram bots. Leave `CTRADER ENABLED="NO"` for now. Then run:
+On its first start, the bot creates the `smt_bot` database (owned by `bot`) and its tables, and encrypts the password in conf.xml. After that, delete `conf.xml.bak`, which still has the password in plain text.
+
+To choose your own password, or to point at a conf.xml elsewhere:
+```bash
+sudo ./scripts/setup_db.sh bot 'YourOwnPassw0rd' /opt/smt-bot/conf.xml
+```
+Running it again resets the password and updates conf.xml.
+
+Edit `conf.xml`: webhook `SECRET`, Telegram bots. Leave `CTRADER ENABLED="NO"` for now. Then run:
 ```bash
 cd /opt/smt-bot
 java -jar smt-cisd-bot.jar
