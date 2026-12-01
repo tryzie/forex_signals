@@ -22,7 +22,8 @@ class CoreTest {
     @Test
     void confPlainValuesAreEncryptedAndReadBack() throws Exception {
         Path conf = dir.resolve("conf.xml");
-        Files.copy(Path.of("conf.xml"), conf);
+        // Use the sample fixture, never the real conf.xml (setup_db.sh writes real credentials there).
+        Files.copy(Path.of("src/test/resources/test-conf.xml"), conf);
         Path key = dir.resolve("files_storage/keys/app.key");
 
         AppConfig first = AppConfig.load(conf.toString(), key);

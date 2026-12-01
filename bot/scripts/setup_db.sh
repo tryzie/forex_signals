@@ -19,7 +19,13 @@ if [[ ! "$DB_PASS" =~ ^[A-Za-z0-9._@%+=-]{12,}$ ]]; then
   echo "Use a password of at least 12 characters from A-Z a-z 0-9 . _ @ % + = -" >&2; exit 1
 fi
 if [[ ! -f "$CONF" ]]; then
-  echo "conf.xml not found at $CONF" >&2; exit 1
+  EXAMPLE="$(dirname "$CONF")/conf.example.xml"
+  if [[ -f "$EXAMPLE" ]]; then
+    cp "$EXAMPLE" "$CONF"
+    echo "Created $CONF from conf.example.xml"
+  else
+    echo "conf.xml not found at $CONF" >&2; exit 1
+  fi
 fi
 
 # Create the user, or reset its password if it already exists. LOGIN + CREATEDB only (not a superuser).

@@ -3,3 +3,5 @@ files_storage/keys/*
 !files_storage/keys/.gitkeep
 files_storage/logs/*
 !files_storage/logs/.gitkeep
+conf.xml.bak
+conf.xml

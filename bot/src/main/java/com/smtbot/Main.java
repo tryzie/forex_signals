@@ -49,6 +49,11 @@ public final class Main {
         }
 
         Path conf = Path.of(confPath).toAbsolutePath();
+        if (!java.nio.file.Files.exists(conf)) {
+            System.err.println(conf + " not found. Create it from the template:  cp conf.example.xml conf.xml"
+                    + "  (or run scripts/setup_db.sh, which does it for you)");
+            System.exit(2);
+        }
         Path keyFile = conf.getParent().resolve("files_storage/keys/app.key");
         AppConfig cfg = AppConfig.load(conf.toString(), keyFile);
         if (encryptOnly) {

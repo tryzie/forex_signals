@@ -86,6 +86,8 @@ The jar is `bot/target/smt-cisd-bot.jar`. Copy these to the server:
 /opt/smt-bot/conf.xml
 ```
 
+`conf.xml` holds your secrets, so git ignores it. The repo ships the template `conf.example.xml`; `setup_db.sh` below copies it to `conf.xml` the first time (or run `cp conf.example.xml conf.xml`).
+
 Create the database user **`bot`** (run once, from the `bot` folder):
 ```bash
 sudo ./scripts/setup_db.sh

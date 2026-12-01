@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Template. Copy to conf.xml (git ignores conf.xml so your secrets are never committed). -->
 <API xmlns="urn:flexicore.flexicore" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:flexicore.flexicore xsd/conf.schema.xsd">
 
   <!-- Put nginx/Caddy in front: TradingView only posts to ports 80 / 443. -->
