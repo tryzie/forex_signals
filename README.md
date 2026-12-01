@@ -1,0 +1,220 @@
+# SMT + CISD Bot (EURUSD vs DXY / USDX)
+
+Two parts:
+
+| Part | Where it runs | What it does |
+|---|---|---|
+| `smt_cisd_signals.pine` | TradingView | Finds the setup (HTF sweep + SMT + CISD) and fires a JSON webhook alert |
+| `bot/` (Java) | Your VPS | Receives the webhook, stores it in PostgreSQL, sends it to your Telegram bots, and can place the trade on Pepperstone cTrader |
+
+```
+TradingView alert ──HTTPS──> nginx/Caddy :443 ──> Java bot :9010 ──> Telegram bots (BotFather)
+                                                        │
+                                                        ├──> PostgreSQL (like_signals, like_trades)
+                                                        └──> cTrader Open API (demo/live, optional)
+```
+
+---
+
+## 1. The model (what the indicator checks)
+
+| Chart timeframe (entry) | Higher-timeframe candle it watches |
+|---|---|
+| Daily | Monthly |
+| 4H | Weekly |
+| 1H | Daily |
+| 15m | 4H |
+
+**Sell:** EURUSD takes the previous HTF high → DXY **and** USDX both fail to take their previous HTF low (SMT) → an entry candle **closes** below the open of the bullish run that made the high (CISD). Stop = sweep high + buffer. Target = previous HTF low.
+**Buy:** the mirror image.
+
+Only one buy and one sell per HTF candle. Signals fire on closed candles only (no repainting).
+
+---
+
+## 2. Telegram bots (BotFather)
+
+You can use as many bots as you want. Each bot can post to several chats and can be limited to certain models.
+
+1. In Telegram, open **@BotFather** → `/newbot` → pick a name → copy the **token**.
+2. Get the chat ID:
+   - **Private chat:** send your bot any message, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat.id`.
+   - **Group:** add the bot to the group, send a message there, then use the same `getUpdates` link. Group IDs start with `-`.
+   - **Channel:** add the bot as an **admin**, post something, then use `getUpdates`. Channel IDs start with `-100`.
+3. Add one `<BOT>` per bot in `conf.xml`:
+   ```xml
+   <BOT NAME="All signals" MODELS="ALL" ENABLED="YES">
+     <TOKEN TYPE="PLAIN">123456789:AA...</TOKEN>
+     <CHAT_IDS>123456789,-1001234567890</CHAT_IDS>
+   </BOT>
+   <BOT NAME="Swing" MODELS="MONTHLY,WEEKLY" ENABLED="YES"> ... </BOT>
+   ```
+   `MODELS` can be `ALL`, or any of `MONTHLY, WEEKLY, DAILY, 4H`.
+4. Test it: `java -jar smt-cisd-bot.jar --test-telegram`. Every bot and chat should print `OK`.
+
+What the bots send:
+- 🟢/🔴 each signal with entry, SL, TP, RR and lots
+- ✅ order filled (lots, risk, fill price), ⏭ not traded (with the reason), or ⚠️ order failed
+- ✅ WIN / ❌ LOSS when the position closes, with net P/L and the bot's win rate so far
+- 🚀 bot started, 🟢/🔴 cTrader connected/disconnected
+
+---
+
+## 3. Install the Java bot
+
+**Needs:** Java 21, PostgreSQL, a VPS with a domain name (or a static IP), Maven to build.
+
+```bash
+cd bot
+mvn package
+```
+
+The jar is `bot/target/smt-cisd-bot.jar`. Copy these to the server:
+```
+/opt/smt-bot/smt-cisd-bot.jar
+/opt/smt-bot/conf.xml
+```
+
+Create the database. Tables are created automatically on startup.
+```bash
+sudo -u postgres createdb smt_bot
+```
+
+Edit `conf.xml`: DB credentials, webhook `SECRET`, Telegram bots. Leave `CTRADER ENABLED="NO"` for now. Then run:
+```bash
+cd /opt/smt-bot
+java -jar smt-cisd-bot.jar
+```
+
+### conf.xml encryption
+On every start, any value marked `TYPE="PLAIN"` (DB name, user and password, webhook secret, Telegram tokens, cTrader keys) is encrypted with AES-256 and rewritten as `TYPE="ENCRYPTED"`.
+- The key is created at `files_storage/keys/app.key` next to conf.xml. **Back it up.** Without it, the encrypted values can't be read and you have to re-enter them as `PLAIN`.
+- To change a value later, replace it with the new plain text and set `TYPE="PLAIN"` again.
+- `java -jar smt-cisd-bot.jar --encrypt-only` encrypts and exits.
+
+### Run as a service (systemd)
+`/etc/systemd/system/smt-bot.service`:
+```ini
+[Unit]
+Description=SMT CISD bot
+After=network-online.target postgresql.service
+
+[Service]
+WorkingDirectory=/opt/smt-bot
+ExecStart=/usr/bin/java -jar /opt/smt-bot/smt-cisd-bot.jar --conf /opt/smt-bot/conf.xml
+Restart=always
+RestartSec=5
+User=smtbot
+
+[Install]
+WantedBy=multi-user.target
+```
+```bash
+sudo systemctl enable --now smt-bot
+```
+```bash
+journalctl -u smt-bot -f
+```
+
+### HTTPS in front (required)
+TradingView only sends webhooks to ports **80/443**. Keep the bot on `127.0.0.1:9010` and put Caddy in front. Caddy gets the HTTPS certificate automatically. Example `/etc/caddy/Caddyfile`:
+```
+signals.yourdomain.com {
+    reverse_proxy /api/rest/webhook/* 127.0.0.1:9010
+}
+```
+Webhook URL: `https://signals.yourdomain.com/api/rest/webhook/tradingview`
+
+`ALLOWED_IPS` is preloaded with TradingView's published webhook IPs. Keep `TRUST_PROXY_HEADER="YES"` when behind Caddy or nginx.
+
+---
+
+## 4. TradingView set-up
+
+1. **Pine Editor** → paste `smt_cisd_signals.pine` → **Add to chart** on **PEPPERSTONE:EURUSD**.
+2. Indicator settings:
+   - Symbols: `TVC:DXY` and `PEPPERSTONE:USDX`
+   - **Alert message format: JSON (webhook)**
+   - **Webhook secret:** the same value as `<WEBHOOK><SECRET>` in conf.xml
+3. **Create alert** → Condition: this indicator → **Any alert() function call** → Notifications: **Webhook URL** = the URL above.
+4. One chart and one alert per model: EURUSD **D**, **4H**, **1H** and **15m**.
+
+Webhooks need a paid TradingView plan.
+
+---
+
+## 5. Auto-execution on Pepperstone cTrader (optional)
+
+Turn this on only after the Telegram signals match how you trade. **Start with DEMO.**
+
+1. Make sure you have a Pepperstone **cTrader** account (demo first).
+2. Go to <https://openapi.ctrader.com> → sign in with your cTrader ID → **Applications** → **Add new app**. Wait for it to be **Active**, then copy the **Client ID** and **Secret**.
+3. On that app, click **Playground** → authorise with your cTrader ID, choosing the **trading** scope → copy the **access token**.
+4. Find your **ctidTraderAccountId** (not the login number). In the Playground, click **Get trading accounts**: it's the `ctidTraderAccountId` for your Pepperstone demo account.
+5. Fill in conf.xml:
+   ```xml
+   <CTRADER ENABLED="YES" ENVIRONMENT="DEMO">
+     <CLIENT_ID TYPE="PLAIN">...</CLIENT_ID>
+     <CLIENT_SECRET TYPE="PLAIN">...</CLIENT_SECRET>
+     <ACCESS_TOKEN TYPE="PLAIN">...</ACCESS_TOKEN>
+     <ACCOUNT_ID>12345678</ACCOUNT_ID>
+     <SYMBOL>EURUSD</SYMBOL>
+   </CTRADER>
+   ```
+6. Restart. Telegram should say **🟢 cTrader DEMO connected**.
+
+### How a trade is placed
+1. Checks the model is listed in `EXECUTE_MODELS` and the alert is fresh (`MAX_SIGNAL_AGE`, default 180 s).
+2. Checks that fewer than `MAX_OPEN_TRADES` bot positions (by `LABEL`) are open.
+3. Reads the **live balance** and sizes the trade so the stop loss costs `RISK_PERCENT` (default 1%). Lots are rounded **down**. If even 0.01 lot would risk more than that, the trade is skipped.
+4. Sends a **market order** with SL and TP at the same distance as the alert.
+5. Once filled, it moves SL/TP to the **exact** alert levels (sweep extreme and opposite HTF level), as long as the fill is within `MAX_ENTRY_DRIFT_PIPS` of the alert price.
+6. When the position closes, it records the P/L and sends WIN/LOSS to Telegram.
+
+Duplicate alerts for the same HTF candle and side are ignored.
+
+### Going live
+Set `ENVIRONMENT="LIVE"`, use your live `ACCOUNT_ID` and an access token authorised for that account, then restart.
+
+### Access token expiry
+cTrader access tokens last about 30 days. When you get the token from the Playground, also copy the **refresh token** into `<REFRESH_TOKEN TYPE="PLAIN">`.
+
+When the access token is rejected, the bot uses the refresh token to get a new pair. It saves both into conf.xml (encrypted), reconnects and posts 🔑 to Telegram.
+
+If there's no refresh token, or the refresh fails, Telegram reports **🔴 cTrader disconnected**. Paste new tokens from the Playground as `TYPE="PLAIN"` and restart.
+
+---
+
+## 6. Database
+
+| Table | Contents |
+|---|---|
+| `like_signals` | Every alert received, its status (`ALERTED`, `EXECUTED`, `SKIPPED`, `FAILED`) and the reason |
+| `like_trades` | Every position the bot opened: lots, fill, SL/TP, risk, close price, net P/L |
+
+Win rate query:
+```sql
+SELECT s.model,
+       COUNT(*) FILTER (WHERE t.net_profit > 0)  AS wins,
+       COUNT(*) FILTER (WHERE t.net_profit <= 0) AS losses,
+       ROUND(100.0 * COUNT(*) FILTER (WHERE t.net_profit > 0) / NULLIF(COUNT(*), 0), 1) AS win_pct,
+       SUM(t.net_profit) AS net
+FROM like_trades t JOIN like_signals s ON s.id = t.signal_id
+WHERE t.status = 'CLOSED'
+GROUP BY s.model;
+```
+
+## 7. Endpoints
+| Method | Path | |
+|---|---|---|
+| POST | `/api/rest/webhook/tradingview` | TradingView alerts |
+| GET | `/api/rest/health` | Status, Telegram bot count, cTrader connection |
+
+## 8. Settings reference (`<RISK>`)
+| Setting | Default | |
+|---|---|---|
+| `RISK_PERCENT` | 1.0 | Of live balance, per trade (max 5) |
+| `MAX_OPEN_TRADES` | 3 | Bot positions open at once |
+| `ACCOUNT_CCY_PER_USD` | 1.0 | Leave 1.0 for a USD account |
+| `EXECUTE_MODELS` | all four | Other models are only sent to Telegram |
+| `MAX_ENTRY_DRIFT_PIPS` | 5 | See "How a trade is placed", step 5 |

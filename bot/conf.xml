@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<API xmlns="urn:flexicore.flexicore" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:flexicore.flexicore xsd/conf.schema.xsd">
+
+  <!-- Put nginx/Caddy in front: TradingView only posts to ports 80 / 443. -->
+  <UNDERTOW DISPLAY_ENDPOINTS="YES" IO_THREAD_POOL="4" WORKER_THREAD_POOL="16">
+    <PORT REST="9010"/>
+    <HOST REST="127.0.0.1"/>
+    <BASE_PATH REST="/api/rest"/>
+  </UNDERTOW>
+
+  <DB>
+    <HOST>localhost</HOST>
+    <PORT>5432</PORT>
+    <DATABASE_NAME TYPE="PLAIN">smt_bot</DATABASE_NAME>
+    <USERNAME TYPE="PLAIN">postgres</USERNAME>
+    <PASSWORD TYPE="PLAIN">change-me</PASSWORD>
+    <SHOW_SQL>false</SHOW_SQL>
+    <SLING_RING>
+      <INITIAL_POOL_SIZE VALUE="2"/>
+      <MAXIMUM_POOL_SIZE VALUE="10"/>
+      <EXTRA_CONNS_SIZE VALUE="2"/>
+      <FIND_FREE_CONN_AFTER TIME_UNIT="MILLISECONDS" VALUE="1500"/>
+      <DOWNSIZE_AFTER TIME_UNIT="MINUTES" VALUE="2"/>
+      <PING_AFTER TIME_UNIT="MINUTES" VALUE="20"/>
+    </SLING_RING>
+  </DB>
+
+  <WEBHOOK>
+    <!-- Same value as the indicator's "Webhook secret" input. Use a long random string. -->
+    <SECRET TYPE="PLAIN">change-me-to-a-long-random-string</SECRET>
+    <!-- Alerts older than this are posted to Telegram but never traded. -->
+    <MAX_SIGNAL_AGE SECONDS="180"/>
+    <!-- TradingView's webhook IPs. TRUST_PROXY_HEADER=YES when behind nginx/Caddy. -->
+    <ALLOWED_IPS ENABLED="YES" TRUST_PROXY_HEADER="YES">52.89.214.238,34.212.75.30,54.218.53.128,52.32.178.7</ALLOWED_IPS>
+  </WEBHOOK>
+
+  <!--
+    One <BOT> per bot created with @BotFather. Each bot can post to several chats
+    (users, groups, channels) and receive only some models:
+      MODELS="ALL"  or any of  MONTHLY, WEEKLY, DAILY, 4H
+  -->
+  <TELEGRAM API_BASE="https://api.telegram.org">
+    <BOT NAME="All signals" MODELS="ALL" ENABLED="YES">
+      <TOKEN TYPE="PLAIN">123456789:REPLACE_WITH_BOTFATHER_TOKEN</TOKEN>
+      <CHAT_IDS>123456789</CHAT_IDS>
+    </BOT>
+    <BOT NAME="Swing (Monthly/Weekly)" MODELS="MONTHLY,WEEKLY" ENABLED="NO">
+      <TOKEN TYPE="PLAIN">REPLACE_WITH_SECOND_BOT_TOKEN</TOKEN>
+      <CHAT_IDS>-1001234567890</CHAT_IDS>
+    </BOT>
+    <BOT NAME="Intraday (Daily/4H)" MODELS="DAILY,4H" ENABLED="NO">
+      <TOKEN TYPE="PLAIN">REPLACE_WITH_THIRD_BOT_TOKEN</TOKEN>
+      <CHAT_IDS>-1001234567891</CHAT_IDS>
+    </BOT>
+  </TELEGRAM>
+
+  <!--
+    Auto-execution on Pepperstone through the cTrader Open API.
+    Leave ENABLED="NO" until the Telegram signals match how you trade.
+    ENVIRONMENT: DEMO or LIVE.  ACCOUNT_ID is the ctidTraderAccountId (not the login number).
+  -->
+  <CTRADER ENABLED="NO" ENVIRONMENT="DEMO">
+    <CLIENT_ID TYPE="PLAIN"></CLIENT_ID>
+    <CLIENT_SECRET TYPE="PLAIN"></CLIENT_SECRET>
+    <ACCESS_TOKEN TYPE="PLAIN"></ACCESS_TOKEN>
+    <!-- Lets the bot renew the access token by itself (~every 30 days) and save it here, encrypted. -->
+    <REFRESH_TOKEN TYPE="PLAIN"></REFRESH_TOKEN>
+    <ACCOUNT_ID></ACCOUNT_ID>
+    <SYMBOL>EURUSD</SYMBOL>
+    <LABEL>SMT-CISD</LABEL>
+  </CTRADER>
+
+  <RISK>
+    <RISK_PERCENT>1.0</RISK_PERCENT>
+    <!-- Bot-opened positions (by LABEL) allowed at the same time. -->
+    <MAX_OPEN_TRADES>3</MAX_OPEN_TRADES>
+    <!-- 1.0 for a USD account. For other currencies: units of account currency per 1 USD. -->
+    <ACCOUNT_CCY_PER_USD>1.0</ACCOUNT_CCY_PER_USD>
+    <!-- Models the bot may trade. The others are still sent to Telegram. -->
+    <EXECUTE_MODELS>MONTHLY,WEEKLY,DAILY,4H</EXECUTE_MODELS>
+    <!-- If the fill is within this many pips of the alert, SL/TP move to the exact alert levels. -->
+    <MAX_ENTRY_DRIFT_PIPS>5</MAX_ENTRY_DRIFT_PIPS>
+  </RISK>
+
+</API>
