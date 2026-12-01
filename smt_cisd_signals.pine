@@ -29,33 +29,35 @@ indicator("SMT + CISD Signals (EURUSD vs DXY / USDX)", shorttitle = "SMT-CISD", 
 
 // ───────────────────────────── Inputs ─────────────────────────────
 string G_SYM = "Dollar indices"
-string dxySym  = input.symbol("TVC:DXY", "DXY symbol", group = G_SYM)
-string usdxSym = input.symbol("PEPPERSTONE:USDX", "USDX symbol", group = G_SYM)
+string dxySym  = input.symbol("TVC:DXY", "DXY symbol", group = G_SYM, display = display.none)
+string usdxSym = input.symbol("PEPPERSTONE:USDX", "USDX symbol", group = G_SYM, display = display.none)
 
 string G_MODEL = "Model"
-string smtMode   = input.string("Both must diverge", "SMT requires", options = ["Both must diverge", "Either diverges"], group = G_MODEL)
+string smtMode   = input.string("Both must diverge", "SMT requires", options = ["Both must diverge", "Either diverges"], group = G_MODEL, display = display.none)
 int    cisdLook  = input.int(30, "CISD look-back (bars)", minval = 3, maxval = 200, group = G_MODEL,
-     tooltip = "How far back to search for the run of candles that delivered price into the sweep.")
-float  slBufPips = input.float(1.0, "Stop buffer beyond sweep (pips)", minval = 0, step = 0.1, group = G_MODEL)
-float  minRR     = input.float(0.0, "Minimum reward:risk (0 = off)", minval = 0, step = 0.1, group = G_MODEL)
+     tooltip = "How far back to search for the run of candles that delivered price into the sweep.", display = display.none)
+float  slBufPips = input.float(1.0, "Stop buffer beyond sweep (pips)", minval = 0, step = 0.1, group = G_MODEL, display = display.none)
+float  minRR     = input.float(0.0, "Minimum reward:risk (0 = off)", minval = 0, step = 0.1, group = G_MODEL, display = display.none)
 
 string G_RISK = "Position size"
-float acctBal  = input.float(10000, "Account balance", minval = 0, group = G_RISK)
-float riskPct  = input.float(1.0, "Risk per trade (%)", minval = 0.01, step = 0.1, group = G_RISK)
+float acctBal  = input.float(10000, "Account balance", minval = 0, group = G_RISK, display = display.none)
+float riskPct  = input.float(1.0, "Risk per trade (%)", minval = 0.01, step = 0.1, group = G_RISK, display = display.none)
 float pipValue = input.float(10.0, "Pip value per 1.00 lot (account currency)", minval = 0.01, group = G_RISK,
-     tooltip = "EURUSD on a USD account = 10.")
+     tooltip = "EURUSD on a USD account = 10.", display = display.none)
 
 string G_ALERT = "Alerts / webhook"
 string alertFmt  = input.string("JSON (webhook)", "Alert message format", options = ["JSON (webhook)", "Text"], group = G_ALERT,
-     tooltip = "JSON is read by the Java bot (Telegram + execution). Text is for reading in TradingView only.")
+     tooltip = "JSON is read by the Java bot (Telegram + execution). Text is for reading in TradingView only.", display = display.none)
 string whSecret  = input.string("change-me", "Webhook secret", group = G_ALERT,
-     tooltip = "Must match <WEBHOOK><SECRET> in the bot's conf.xml.")
+     tooltip = "Must match <WEBHOOK><SECRET> in the bot's conf.xml.", display = display.none)
 
 string G_VIS = "Display"
-bool showLevels = input.bool(true, "Show previous HTF high / low", group = G_VIS)
-bool showCisd   = input.bool(true, "Show live CISD level", group = G_VIS)
-bool showTable  = input.bool(true, "Show status panel", group = G_VIS)
-int  lineLen    = input.int(20, "Entry / SL / TP line length (bars)", minval = 1, group = G_VIS)
+bool showSmt    = input.bool(true, "Mark SMT sweeps (swept high / low)", group = G_VIS, display = display.none)
+bool showLevels = input.bool(false, "Show previous HTF high / low on every candle", group = G_VIS, display = display.none)
+bool showCisd   = input.bool(true, "Show live CISD level", group = G_VIS, display = display.none)
+bool showTable  = input.bool(true, "Show status panel", group = G_VIS, display = display.none)
+bool showLines  = input.bool(true, "Show entry / SL / TP lines on signals", group = G_VIS, display = display.none)
+int  lineLen    = input.int(10, "Entry / SL / TP line length (bars)", minval = 1, group = G_VIS, display = display.none)
 
 color colBear = color.new(#e5484d, 0)
 color colBull = color.new(#30a46c, 0)
@@ -208,6 +210,62 @@ if bearSweep and high >= eurHi
 if bullSweep and low <= eurLo
     bullLvl := bullLvlNow
 
+// ─────────────── SMT markers: only where EURUSD swept and both indices held ───────────────
+var int   periodStart = na
+var label bearMk = na
+var line  bearLn = na
+var label bullMk = na
+var line  bullLn = na
+
+if newPeriod
+    periodStart := bar_index
+    bearMk := na          // keep the old markers on the chart; start fresh for the new HTF candle
+    bearLn := na
+    bullMk := na
+    bullLn := na
+
+f_smtTip(string side, float eurExt, float eurLvl, float dxyExt, float dxyLvl, float usdExt, float usdLvl) =>
+    string held = side == "bear" ? "low" : "high"
+    htfName + " " + (side == "bear" ? "high" : "low") + " swept with SMT" +
+         "\nEURUSD " + f_px(eurExt) + " vs prev " + f_px(eurLvl) +
+         "\nDXY " + held + " held: " + f_px(dxyExt) + " vs prev " + f_px(dxyLvl) +
+         "\nUSDX " + held + " held: " + f_px(usdExt) + " vs prev " + f_px(usdLvl)
+
+if showSmt and tfSupported
+    // Bearish SMT: follow EURUSD's new highs while DXY / USDX still hold their lows.
+    if smtBear and not bearDone and high >= eurHi
+        string tip = f_smtTip("bear", eurHi, eurPH, dxyLo, dxyPL, usdLo, usdPL)
+        if na(bearMk)
+            bearMk := label.new(bar_index, high, "SMT", style = label.style_label_down, color = color.new(colBear, 20),
+                 textcolor = color.white, size = size.tiny, tooltip = tip)
+            bearLn := line.new(nz(periodStart, bar_index), eurPH, bar_index, eurPH, color = color.new(colBear, 30), style = line.style_dotted, width = 1)
+        else
+            label.set_xy(bearMk, bar_index, high)
+            label.set_tooltip(bearMk, tip)
+            line.set_x2(bearLn, bar_index)
+    // A dollar index took its level before any entry: the divergence is gone, remove the marker.
+    if bearSweep and not smtBear and not bearDone and not na(bearMk)
+        label.delete(bearMk)
+        line.delete(bearLn)
+        bearMk := na
+        bearLn := na
+
+    if smtBull and not bullDone and low <= eurLo
+        string tip = f_smtTip("bull", eurLo, eurPL, dxyHi, dxyPH, usdHi, usdPH)
+        if na(bullMk)
+            bullMk := label.new(bar_index, low, "SMT", style = label.style_label_up, color = color.new(colBull, 20),
+                 textcolor = color.white, size = size.tiny, tooltip = tip)
+            bullLn := line.new(nz(periodStart, bar_index), eurPL, bar_index, eurPL, color = color.new(colBull, 30), style = line.style_dotted, width = 1)
+        else
+            label.set_xy(bullMk, bar_index, low)
+            label.set_tooltip(bullMk, tip)
+            line.set_x2(bullLn, bar_index)
+    if bullSweep and not smtBull and not bullDone and not na(bullMk)
+        label.delete(bullMk)
+        line.delete(bullLn)
+        bullMk := na
+        bullLn := na
+
 // ─────────────────────── Result tracking (TP / SL hit) ───────────────────────
 var array<int>   tDir = array.new<int>()
 var array<float> tSl  = array.new<float>()
@@ -273,9 +331,10 @@ f_signal(int dir, float sl, float tp, float rr) =>
     label.new(bar_index, dir < 0 ? high : low, side + "\nRR " + str.tostring(rr, "#.#"),
          style = dir < 0 ? label.style_label_down : label.style_label_up,
          color = c, textcolor = color.white, size = size.small, tooltip = detail)
-    line.new(bar_index, entry, bar_index + lineLen, entry, color = color.gray, width = 1)
-    line.new(bar_index, sl, bar_index + lineLen, sl, color = colBear, width = 1, style = line.style_dashed)
-    line.new(bar_index, tp, bar_index + lineLen, tp, color = colBull, width = 1, style = line.style_dashed)
+    if showLines
+        line.new(bar_index, entry, bar_index + lineLen, entry, color = color.gray, width = 1)
+        line.new(bar_index, sl, bar_index + lineLen, sl, color = colBear, width = 1, style = line.style_dashed)
+        line.new(bar_index, tp, bar_index + lineLen, tp, color = colBull, width = 1, style = line.style_dashed)
     alert(alertFmt == "Text" ? detail : json, alert.freq_once_per_bar_close)
 
 if sellSig
@@ -296,22 +355,17 @@ alertcondition(sellSig, "SMT + CISD Sell", "SMT + CISD SELL on {{ticker}} at {{c
 alertcondition(buySig, "SMT + CISD Buy", "SMT + CISD BUY on {{ticker}} at {{close}}")
 
 // ─────────────────────────── Plots ───────────────────────────
-plot(showLevels and tfSupported ? eurPH : na, "Previous HTF high", color = color.new(colBear, 40), style = plot.style_stepline)
-plot(showLevels and tfSupported ? eurPL : na, "Previous HTF low", color = color.new(colBull, 40), style = plot.style_stepline)
-plot(showCisd and smtBear and not bearDone ? bearLvl : na, "Bearish CISD level", color = colCisd, style = plot.style_linebr, linewidth = 2)
-plot(showCisd and smtBull and not bullDone ? bullLvl : na, "Bullish CISD level", color = colCisd, style = plot.style_linebr, linewidth = 2)
-
-plotshape(bearSweepNow and smtBear, "High swept with SMT", shape.triangledown, location.abovebar, colCisd, size = size.tiny)
-plotshape(bearSweepNow and not smtBear, "High swept, no SMT", shape.triangledown, location.abovebar, color.new(color.gray, 30), size = size.tiny)
-plotshape(bullSweepNow and smtBull, "Low swept with SMT", shape.triangleup, location.belowbar, colCisd, size = size.tiny)
-plotshape(bullSweepNow and not smtBull, "Low swept, no SMT", shape.triangleup, location.belowbar, color.new(color.gray, 30), size = size.tiny)
+plot(showLevels and tfSupported ? eurPH : na, "Previous HTF high", color = color.new(colBear, 60), style = plot.style_stepline, display = display.pane)
+plot(showLevels and tfSupported ? eurPL : na, "Previous HTF low", color = color.new(colBull, 60), style = plot.style_stepline, display = display.pane)
+plot(showCisd and smtBear and not bearDone ? bearLvl : na, "Bearish CISD level", color = colCisd, style = plot.style_linebr, linewidth = 1, display = display.pane)
+plot(showCisd and smtBull and not bullDone ? bullLvl : na, "Bullish CISD level", color = colCisd, style = plot.style_linebr, linewidth = 1, display = display.pane)
 
 // ─────────────────────────── Status panel ───────────────────────────
-var table tbl = table.new(position.top_right, 2, 9, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
+var table tbl = table.new(position.bottom_right, 2, 9, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
 
 f_row(int r, string k, string v, color c) =>
-    table.cell(tbl, 0, r, k, text_color = color.new(color.white, 30), text_size = size.small, text_halign = text.align_left)
-    table.cell(tbl, 1, r, v, text_color = c, text_size = size.small, text_halign = text.align_left)
+    table.cell(tbl, 0, r, k, text_color = color.new(color.white, 30), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(tbl, 1, r, v, text_color = c, text_size = size.tiny, text_halign = text.align_left)
 
 if showTable and barstate.islast
     color w = color.white
