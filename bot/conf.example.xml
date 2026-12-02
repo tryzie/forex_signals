@@ -37,22 +37,39 @@
   </WEBHOOK>
 
   <!--
-    Free TradingView plan (no webhooks): TradingView emails each alert to your TradingView
+    Free TradingView plan (no webhooks): TradingView emails each alert to the TradingView
     account's email address. The bot reads those emails over IMAP every POLL seconds.
-    Gmail: turn on 2-Step Verification, create an App Password (Google Account > Security >
-    App passwords) and use it as PASSWORD. Put TradingView mail in its own label with a Gmail
-    filter (from: noreply@tradingview.com) and set FOLDER to that label's name.
+    Add one <MAILBOX> per TradingView account (yours, another person's, ...).
+    Gmail: turn on 2-Step Verification, create an App Password (myaccount.google.com/apppasswords)
+    and use it as PASSWORD. Put TradingView mail in its own label with a Gmail filter
+    (from: noreply@tradingview.com) and set FOLDER to that label's name.
+    SECRET (optional): the "Webhook secret" that account's indicator uses. Leave it out to use
+    the WEBHOOK SECRET. Giving each person their own secret keeps yours private, and setting
+    ENABLED="NO" on a mailbox stops that person's alerts.
   -->
   <EMAIL_ALERTS ENABLED="NO">
-    <HOST>imap.gmail.com</HOST>
-    <PORT>993</PORT>
-    <USERNAME TYPE="PLAIN">you@gmail.com</USERNAME>
-    <PASSWORD TYPE="PLAIN">your-16-letter-app-password</PASSWORD>
-    <FOLDER>TradingView</FOLDER>
-    <FROM>tradingview.com</FROM>
     <POLL SECONDS="20"/>
     <!-- Email is slower than a webhook: alerts older than this are posted to Telegram but not traded. -->
     <MAX_SIGNAL_AGE SECONDS="600"/>
+
+    <MAILBOX NAME="Me" ENABLED="YES">
+      <HOST>imap.gmail.com</HOST>
+      <PORT>993</PORT>
+      <USERNAME TYPE="PLAIN">you@gmail.com</USERNAME>
+      <PASSWORD TYPE="PLAIN">your-16-letter-app-password</PASSWORD>
+      <FOLDER>TradingView</FOLDER>
+      <FROM>tradingview.com</FROM>
+    </MAILBOX>
+
+    <MAILBOX NAME="Second person" ENABLED="NO">
+      <HOST>imap.gmail.com</HOST>
+      <PORT>993</PORT>
+      <USERNAME TYPE="PLAIN">their@gmail.com</USERNAME>
+      <PASSWORD TYPE="PLAIN">their-16-letter-app-password</PASSWORD>
+      <FOLDER>TradingView</FOLDER>
+      <FROM>tradingview.com</FROM>
+      <SECRET TYPE="PLAIN">their-own-webhook-secret</SECRET>
+    </MAILBOX>
   </EMAIL_ALERTS>
 
   <!--

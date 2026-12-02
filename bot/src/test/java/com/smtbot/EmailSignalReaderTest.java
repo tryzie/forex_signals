@@ -48,26 +48,21 @@ class EmailSignalReaderTest {
         deliver("friend@example.com", "Lunch?", "not a signal " + JSON);
         assertTrue(mail.waitForIncomingEmail(5000, 2), "test emails delivered");
 
-        AppConfig cfg = new AppConfig();
-        cfg.emailHost = "127.0.0.1";
-        cfg.emailPort = ServerSetupTest.IMAPS.getPort();
-        cfg.emailUser = "me@example.com";
-        cfg.emailPassword = "app-pass";
-        cfg.emailFolder = "INBOX";
-        cfg.emailFrom = "tradingview.com";
+        AppConfig.Mailbox box = new AppConfig.Mailbox("me", "127.0.0.1", ServerSetupTest.IMAPS.getPort(),
+                "me@example.com", "app-pass", "INBOX", "tradingview.com", null);
         System.setProperty("mail.imaps.ssl.trust", "*");          // GreenMail uses a self-signed certificate
         System.setProperty("mail.imaps.ssl.checkserveridentity", "false");
 
         List<String> received = new ArrayList<>();
-        assertEquals(1, EmailSignalReader.countUnread(cfg));
-        EmailSignalReader reader = new EmailSignalReader(cfg, body -> {
+        assertEquals(1, EmailSignalReader.countUnread(box));
+        EmailSignalReader reader = new EmailSignalReader(box, 20, body -> {
             received.add(body);
             return new TransactionWrapper<>("accepted");
         }, null);
         assertEquals(1, reader.poll());
         assertEquals(List.of(JSON), received);
         assertEquals(0, reader.poll(), "a handled email is marked read and not processed twice");
-        assertEquals(1, unreadFrom("friend@example.com", cfg), "other mail is left untouched");
+        assertEquals(1, unreadFrom("friend@example.com", box), "other mail is left untouched");
     }
 
     private static void deliver(String from, String subject, String body) throws Exception {
@@ -79,12 +74,12 @@ class EmailSignalReaderTest {
         GreenMailUtil.sendMimeMessage(m);
     }
 
-    private static int unreadFrom(String from, AppConfig cfg) throws Exception {
+    private static int unreadFrom(String from, AppConfig.Mailbox box) throws Exception {
         Properties p = new Properties();
         p.put("mail.imaps.ssl.trust", "*");
         p.put("mail.imaps.ssl.checkserveridentity", "false");
         try (Store s = Session.getInstance(p).getStore("imaps")) {
-            s.connect(cfg.emailHost, cfg.emailPort, cfg.emailUser, cfg.emailPassword);
+            s.connect(box.host(), box.port(), box.user(), box.password());
             Folder f = s.getFolder("INBOX");
             f.open(Folder.READ_ONLY);
             int n = 0;

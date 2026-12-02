@@ -179,20 +179,29 @@ With email you don't need the Cloudflare tunnel or HTTPS, because the bot only m
 3. In Gmail, create a filter: **From** `noreply@tradingview.com` → **Apply the label** `TradingView`. The bot then reads only that label.
 4. If your Gmail settings show an **IMAP access** option (Settings → See all settings → Forwarding and POP/IMAP), make sure it is enabled.
 
-**conf.xml** (add this block if your conf.xml was created before it existed; it is in `conf.example.xml`):
+**conf.xml:** one `<MAILBOX>` per TradingView account. If your conf.xml was created before this block existed, copy it from `conf.example.xml`:
 ```xml
 <EMAIL_ALERTS ENABLED="YES">
-  <HOST>imap.gmail.com</HOST>
-  <PORT>993</PORT>
-  <USERNAME TYPE="PLAIN">you@gmail.com</USERNAME>
-  <PASSWORD TYPE="PLAIN">your-16-letter-app-password</PASSWORD>
-  <FOLDER>TradingView</FOLDER>
-  <FROM>tradingview.com</FROM>
   <POLL SECONDS="20"/>
   <MAX_SIGNAL_AGE SECONDS="600"/>
+
+  <MAILBOX NAME="Me" ENABLED="YES">
+    <HOST>imap.gmail.com</HOST>
+    <PORT>993</PORT>
+    <USERNAME TYPE="PLAIN">you@gmail.com</USERNAME>
+    <PASSWORD TYPE="PLAIN">your-16-letter-app-password</PASSWORD>
+    <FOLDER>TradingView</FOLDER>
+    <FROM>tradingview.com</FROM>
+  </MAILBOX>
 </EMAIL_ALERTS>
 ```
-Check it logs in. This changes nothing in the mailbox:
+The older single-mailbox form (HOST, USERNAME, … directly inside `EMAIL_ALERTS`) still works.
+
+**More mailboxes / another person's TradingView account:** add another `<MAILBOX>` with its own NAME, USERNAME and app password. Give it its own `<SECRET TYPE="PLAIN">…</SECRET>` and have that person put the same value in *their* indicator's **Webhook secret**. Your main secret then stays private, and `ENABLED="NO"` on their mailbox stops their alerts without affecting yours. Without `<SECRET>`, a mailbox uses the `WEBHOOK` secret. All mailboxes feed the same Telegram bots, database and cTrader account. The same setup (model, timeframe, side, HTF candle) arriving from two accounts is handled once. To send them signals too, add their Telegram chat ID to a bot's `CHAT_IDS`.
+
+**A person who needs their own trading account:** run a second copy of the bot for them, in its own folder with its own `conf.xml`, `DATABASE_NAME`, REST `PORT` and cTrader account.
+
+Check each mailbox logs in. This changes nothing in the mailboxes:
 ```bash
 java -jar target/smt-cisd-bot.jar --test-email
 ```

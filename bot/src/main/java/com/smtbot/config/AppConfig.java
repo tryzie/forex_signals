@@ -56,14 +56,21 @@ public final class AppConfig {
     public boolean trustProxyHeader;
     public Set<String> allowedIps = Set.of();
 
+    /**
+     * One mailbox that receives TradingView alert emails (one per TradingView account).
+     * {@code secret} is the webhook secret that account's indicator uses; null means the WEBHOOK SECRET.
+     */
+    public record Mailbox(String name, String host, int port, String user, String password,
+                          String folder, String from, String secret) {
+        @Override
+        public String toString() {
+            return "Mailbox[" + name + " " + user + "@" + host + " folder=" + folder + "]";
+        }
+    }
+
     // Email alerts (free TradingView plan: alerts arrive by email, read over IMAP)
     public boolean emailEnabled;
-    public String emailHost;
-    public int emailPort;
-    public String emailUser;
-    public String emailPassword;
-    public String emailFolder;
-    public String emailFrom;
+    public List<Mailbox> mailboxes = new ArrayList<>();
     public int emailPollSeconds;
     public long emailMaxSignalAgeSeconds;
 
@@ -123,15 +130,23 @@ public final class AppConfig {
         c.allowedIps = csv(val(doc, "/API/WEBHOOK/ALLOWED_IPS", ""), false);
 
         c.emailEnabled = yes(val(doc, "/API/EMAIL_ALERTS/@ENABLED", "NO"));
-        c.emailHost = val(doc, "/API/EMAIL_ALERTS/HOST", "imap.gmail.com");
-        c.emailPort = intVal(doc, "/API/EMAIL_ALERTS/PORT", 993);
-        c.emailFolder = val(doc, "/API/EMAIL_ALERTS/FOLDER", "INBOX");
-        c.emailFrom = val(doc, "/API/EMAIL_ALERTS/FROM", "tradingview.com");
         c.emailPollSeconds = Math.max(10, intVal(doc, "/API/EMAIL_ALERTS/POLL/@SECONDS", 20));
         c.emailMaxSignalAgeSeconds = intVal(doc, "/API/EMAIL_ALERTS/MAX_SIGNAL_AGE/@SECONDS", 600);
         if (c.emailEnabled) {
-            c.emailUser = required(doc, "/API/EMAIL_ALERTS/USERNAME");
-            c.emailPassword = required(doc, "/API/EMAIL_ALERTS/PASSWORD");
+            List<Element> boxes = ConfXMLHandler.readElements(doc, "/API/EMAIL_ALERTS/MAILBOX");
+            if (boxes.isEmpty()) {
+                // Single-mailbox form: HOST, USERNAME, ... directly under EMAIL_ALERTS.
+                c.mailboxes.add(mailbox(ConfXMLHandler.readElements(doc, "/API/EMAIL_ALERTS").get(0), "default"));
+            } else {
+                for (Element box : boxes) {
+                    if (yes(attr(box, "ENABLED", "YES"))) {
+                        c.mailboxes.add(mailbox(box, attr(box, "NAME", "mailbox " + (c.mailboxes.size() + 1))));
+                    }
+                }
+            }
+            if (c.mailboxes.isEmpty()) {
+                throw new IllegalArgumentException("EMAIL_ALERTS is enabled but has no enabled MAILBOX");
+            }
         }
 
         c.telegramApiBase = trimSlash(val(doc, "/API/TELEGRAM/@API_BASE", "https://api.telegram.org"));
@@ -180,6 +195,27 @@ public final class AppConfig {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    private static Mailbox mailbox(Element e, String name) throws Exception {
+        String user = ConfXMLHandler.readValue(e, "USERNAME");
+        String password = ConfXMLHandler.readValue(e, "PASSWORD");
+        if (user == null || user.isBlank() || password == null || password.isBlank()) {
+            throw new IllegalArgumentException("Email mailbox '" + name + "' needs USERNAME and PASSWORD");
+        }
+        String secret = ConfXMLHandler.readValue(e, "SECRET");
+        return new Mailbox(name,
+                elemVal(e, "HOST", "imap.gmail.com"),
+                Integer.parseInt(elemVal(e, "PORT", "993")),
+                user.trim(), password.trim(),
+                elemVal(e, "FOLDER", "INBOX"),
+                elemVal(e, "FROM", "tradingview.com"),
+                secret == null || secret.isBlank() ? null : secret.trim());
+    }
+
+    private static String elemVal(Element e, String child, String def) throws Exception {
+        String v = ConfXMLHandler.readValue(e, child);
+        return v == null || v.isBlank() ? def : v.trim();
+    }
 
     private static String val(Document doc, String xpath, String def) throws Exception {
         String v = ConfXMLHandler.readValue(doc, xpath);

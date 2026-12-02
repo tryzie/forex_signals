@@ -51,6 +51,52 @@ class CoreTest {
     }
 
     @Test
+    void multipleMailboxesAndTheOldSingleMailboxFormBothLoad() throws Exception {
+        String base = Files.readString(Path.of("src/test/resources/test-conf.xml"));
+
+        Path multi = dir.resolve("multi.xml");
+        Files.writeString(multi, base.replace("<EMAIL_ALERTS ENABLED=\"NO\">", "<EMAIL_ALERTS ENABLED=\"YES\">")
+                .replace("<MAILBOX NAME=\"Second person\" ENABLED=\"NO\">", "<MAILBOX NAME=\"Second person\" ENABLED=\"YES\">"));
+        AppConfig m = AppConfig.load(multi.toString(), dir.resolve("k1/app.key"));
+        assertEquals(2, m.mailboxes.size());
+        assertEquals("Me", m.mailboxes.get(0).name());
+        assertNull(m.mailboxes.get(0).secret(), "no SECRET -> uses the WEBHOOK SECRET");
+        assertEquals("their-own-webhook-secret", m.mailboxes.get(1).secret());
+        assertEquals("their@gmail.com", m.mailboxes.get(1).user());
+        assertFalse(Files.readString(multi).contains("their-16-letter-app-password"), "mailbox passwords are encrypted");
+        assertFalse(m.mailboxes.get(1).toString().contains("app-password"), "toString hides the password");
+
+        Path one = dir.resolve("one.xml");
+        String single = base.substring(0, base.indexOf("<EMAIL_ALERTS")) + """
+                <EMAIL_ALERTS ENABLED="YES">
+                    <HOST>imap.example.com</HOST>
+                    <USERNAME TYPE="PLAIN">solo@example.com</USERNAME>
+                    <PASSWORD TYPE="PLAIN">pw-123456</PASSWORD>
+                    <FOLDER>TV</FOLDER>
+                    <POLL SECONDS="30"/>
+                  </EMAIL_ALERTS>
+                """ + base.substring(base.indexOf("</EMAIL_ALERTS>") + "</EMAIL_ALERTS>".length());
+        Files.writeString(one, single);
+        AppConfig o = AppConfig.load(one.toString(), dir.resolve("k2/app.key"));
+        assertEquals(1, o.mailboxes.size());
+        assertEquals("imap.example.com", o.mailboxes.get(0).host());
+        assertEquals(993, o.mailboxes.get(0).port());
+        assertEquals("TV", o.mailboxes.get(0).folder());
+        assertEquals(30, o.emailPollSeconds);
+    }
+
+    @Test
+    void mailboxWithItsOwnSecretRejectsTheMainSecret() throws Exception {
+        Path conf = dir.resolve("conf.xml");
+        Files.copy(Path.of("src/test/resources/test-conf.xml"), conf);
+        AppConfig cfg = AppConfig.load(conf.toString(), dir.resolve("k3/app.key"));
+        var service = new com.smtbot.services.SignalService(cfg, null, null, null);
+        var theirs = new AppConfig.Mailbox("Second person", "h", 993, "u", "p", "INBOX", "tradingview.com", "their-secret");
+        String body = "{\"secret\":\"" + cfg.webhookSecret + "\",\"symbol\":\"EURUSD\"}";
+        assertEquals(401, service.handleEmail(theirs, body).getStatusCode(), "main secret must not work for their mailbox");
+    }
+
+    @Test
     void confWithDoctypeIsRejected() throws Exception {
         Path conf = dir.resolve("xxe.xml");
         Files.writeString(conf, "<?xml version=\"1.0\"?><!DOCTYPE API [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>"

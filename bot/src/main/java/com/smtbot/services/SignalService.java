@@ -56,15 +56,16 @@ public final class SignalService implements CTraderClient.Listener {
             LOG.warn("Webhook from {} rejected: IP not in ALLOWED_IPS", remoteIp);
             return TransactionWrapper.error(403, "forbidden");
         }
-        return handleSignal(body, remoteIp, cfg.maxSignalAgeSeconds);
+        return handleSignal(body, remoteIp, cfg.maxSignalAgeSeconds, cfg.webhookSecret);
     }
 
     /** A signal found in a TradingView alert email. Email is slower than a webhook, so it has its own age limit. */
-    public TransactionWrapper<String> handleEmail(String body) {
-        return handleSignal(body, "email", cfg.emailMaxSignalAgeSeconds);
+    public TransactionWrapper<String> handleEmail(AppConfig.Mailbox box, String body) {
+        String secret = box.secret() != null ? box.secret() : cfg.webhookSecret;
+        return handleSignal(body, "email:" + box.name(), cfg.emailMaxSignalAgeSeconds, secret);
     }
 
-    private TransactionWrapper<String> handleSignal(String body, String remoteIp, long maxAgeSeconds) {
+    private TransactionWrapper<String> handleSignal(String body, String remoteIp, long maxAgeSeconds, String expectedSecret) {
         JsonNode node;
         try {
             node = JSON.readTree(body);
@@ -74,7 +75,7 @@ public final class SignalService implements CTraderClient.Listener {
         if (node == null || !node.isObject()) {
             return TransactionWrapper.error(400, "body is not a JSON object");
         }
-        if (!constantTimeEquals(node.path("secret").asText(""), cfg.webhookSecret)) {
+        if (!constantTimeEquals(node.path("secret").asText(""), expectedSecret)) {
             LOG.warn("Webhook from {} rejected: wrong secret", remoteIp);
             return TransactionWrapper.error(401, "wrong secret");
         }

@@ -96,9 +96,13 @@ public final class Main {
             ctrader.start();
         }
 
-        final EmailSignalReader email = cfg.emailEnabled ? new EmailSignalReader(cfg, service::handleEmail, telegram) : null;
-        if (email != null) {
-            email.start();
+        final java.util.List<EmailSignalReader> emailReaders = new java.util.ArrayList<>();
+        if (cfg.emailEnabled) {
+            for (AppConfig.Mailbox box : cfg.mailboxes) {
+                EmailSignalReader r = new EmailSignalReader(box, cfg.emailPollSeconds, json -> service.handleEmail(box, json), telegram);
+                r.start();
+                emailReaders.add(r);
+            }
         }
 
         final CTraderClient ct = ctrader;
@@ -110,7 +114,7 @@ public final class Main {
                     h.put("status", "UP");
                     h.put("telegramBots", telegram.botCount());
                     h.put("execution", cfg.ctraderEnabled ? cfg.ctraderEnvironment : "OFF");
-                    h.put("emailAlerts", cfg.emailEnabled);
+                    h.put("emailMailboxes", cfg.emailEnabled ? cfg.mailboxes.size() : 0);
                     if (ct != null) {
                         h.put("ctraderConnected", ct.isReady());
                     }
@@ -135,19 +139,18 @@ public final class Main {
             LOG.info("POST {}/webhook/tradingview", url);
             LOG.info("GET  {}/health", url);
         }
-        LOG.info("Started. Telegram bots: {}. Email alerts: {}. Execution: {}", telegram.botCount(),
-                cfg.emailEnabled ? "ON" : "OFF", cfg.ctraderEnabled ? "cTrader " + cfg.ctraderEnvironment : "OFF (signals only)");
+        LOG.info("Started. Telegram bots: {}. Email mailboxes: {}. Execution: {}", telegram.botCount(),
+                cfg.emailEnabled ? cfg.mailboxes.size() : 0, cfg.ctraderEnabled ? "cTrader " + cfg.ctraderEnvironment : "OFF (signals only)");
         telegram.broadcastAll("🚀 SMT + CISD bot started\nSignals from: "
-                + (cfg.emailEnabled ? "TradingView email (" + TelegramService.esc(cfg.emailFolder) + ") + webhook" : "webhook")
+                + (cfg.emailEnabled ? "TradingView email (" + TelegramService.esc(String.join(", ",
+                        cfg.mailboxes.stream().map(AppConfig.Mailbox::name).toList())) + ") + webhook" : "webhook")
                 + "\nExecution: "
                 + (cfg.ctraderEnabled ? "cTrader " + cfg.ctraderEnvironment + " (" + cfg.riskPercent + "% risk)" : "OFF, signals only"));
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             LOG.info("Shutting down");
             server.stop();
-            if (email != null) {
-                email.stop();
-            }
+            emailReaders.forEach(EmailSignalReader::stop);
             // Let an order in flight finish and be stored before cTrader and the pool go away.
             service.shutdown(30);
             if (ct != null) {
@@ -164,15 +167,18 @@ public final class Main {
             System.out.println("EMAIL_ALERTS is not enabled in conf.xml");
             return false;
         }
-        try {
-            int n = EmailSignalReader.countUnread(cfg);
-            System.out.println("OK: logged in to " + cfg.emailHost + ", folder '" + cfg.emailFolder + "' has "
-                    + n + " unread email(s) from " + cfg.emailFrom);
-            return true;
-        } catch (Exception e) {
-            System.out.println("FAILED: " + e.getMessage());
-            return false;
+        boolean allOk = true;
+        for (AppConfig.Mailbox box : cfg.mailboxes) {
+            try {
+                int n = EmailSignalReader.countUnread(box);
+                System.out.printf("%-16s OK: %s, folder '%s' has %d unread email(s) from %s%s%n", box.name(), box.host(),
+                        box.folder(), n, box.from(), box.secret() != null ? " (own secret)" : "");
+            } catch (Exception e) {
+                System.out.printf("%-16s FAILED: %s%n", box.name(), e.getMessage());
+                allOk = false;
+            }
         }
+        return allOk;
     }
 
     private static boolean runTelegramTest(TelegramService telegram) {

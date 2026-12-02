@@ -34,27 +34,31 @@ public final class EmailSignalReader {
     private static final Pattern SIGNAL_JSON = Pattern.compile("\\{[^{}]*\"secret\"[^{}]*\\}", Pattern.DOTALL);
     private static final int ALERT_AFTER_FAILURES = 3;
 
-    private final AppConfig cfg;
+    private final AppConfig.Mailbox box;
+    private final int pollSeconds;
     private final Function<String, TransactionWrapper<String>> onSignal;
     private final TelegramService telegram;
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "email-reader");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ScheduledExecutorService scheduler;
     private int failures;
 
-    /** @param onSignal normally {@code signalService::handleEmail} */
-    public EmailSignalReader(AppConfig cfg, Function<String, TransactionWrapper<String>> onSignal, TelegramService telegram) {
-        this.cfg = cfg;
+    /** @param onSignal normally {@code json -> signalService.handleEmail(box, json)} */
+    public EmailSignalReader(AppConfig.Mailbox box, int pollSeconds,
+                             Function<String, TransactionWrapper<String>> onSignal, TelegramService telegram) {
+        this.box = box;
+        this.pollSeconds = pollSeconds;
         this.onSignal = onSignal;
         this.telegram = telegram;
+        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "email-" + box.name());
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     public void start() {
-        LOG.info("Email alerts: checking {} folder '{}' every {}s for mail from {}",
-                cfg.emailHost, cfg.emailFolder, cfg.emailPollSeconds, cfg.emailFrom);
-        scheduler.scheduleWithFixedDelay(this::pollSafely, 2, cfg.emailPollSeconds, TimeUnit.SECONDS);
+        LOG.info("Email alerts [{}]: checking {} folder '{}' every {}s for mail from {}",
+                box.name(), box.host(), box.folder(), pollSeconds, box.from());
+        scheduler.scheduleWithFixedDelay(this::pollSafely, 2, pollSeconds, TimeUnit.SECONDS);
     }
 
     public void stop() {
@@ -65,17 +69,17 @@ public final class EmailSignalReader {
         try {
             int n = poll();
             if (failures >= ALERT_AFTER_FAILURES) {
-                telegram.broadcastAll("🟢 Email alerts: mailbox reachable again");
+                telegram.broadcastAll("🟢 Email alerts: mailbox '" + TelegramService.esc(box.name()) + "' reachable again");
             }
             failures = 0;
             if (n > 0) {
-                LOG.info("Email alerts: processed {} TradingView email(s)", n);
+                LOG.info("Email alerts [{}]: processed {} TradingView email(s)", box.name(), n);
             }
         } catch (Exception e) {
             failures++;
-            LOG.warn("Email alerts: mailbox check failed ({}x): {}", failures, e.toString());
+            LOG.warn("Email alerts [{}]: mailbox check failed ({}x): {}", box.name(), failures, e.toString());
             if (failures == ALERT_AFTER_FAILURES) {
-                telegram.broadcastAll("🔴 Email alerts: cannot read the mailbox (" + TelegramService.esc(e.getMessage())
+                telegram.broadcastAll("🔴 Email alerts: cannot read mailbox '" + TelegramService.esc(box.name()) + "' (" + TelegramService.esc(e.getMessage())
                         + "). TradingView signals are not arriving. Check EMAIL_ALERTS in conf.xml.");
             }
         }
@@ -83,14 +87,14 @@ public final class EmailSignalReader {
 
     /** One mailbox check. Returns the number of TradingView emails handled. Also used by --test-email. */
     public int poll() throws Exception {
-        try (Store store = openStore()) {
-            Folder folder = store.getFolder(cfg.emailFolder);
+        try (Store store = openStore(box)) {
+            Folder folder = store.getFolder(box.folder());
             if (!folder.exists()) {
-                throw new IllegalStateException("folder/label '" + cfg.emailFolder + "' does not exist");
+                throw new IllegalStateException("folder/label '" + box.folder() + "' does not exist");
             }
             folder.open(Folder.READ_WRITE);
             try {
-                java.util.List<Message> unread = unreadFromSender(folder, cfg.emailFrom);
+                java.util.List<Message> unread = unreadFromSender(folder, box.from());
                 for (Message m : unread) {
                     handle(m);
                 }
@@ -102,15 +106,15 @@ public final class EmailSignalReader {
     }
 
     /** Read-only check for --test-email: logs in and counts unread TradingView emails. */
-    public static int countUnread(AppConfig cfg) throws Exception {
-        try (Store store = new EmailSignalReader(cfg, null, null).openStore()) {
-            Folder folder = store.getFolder(cfg.emailFolder);
+    public static int countUnread(AppConfig.Mailbox box) throws Exception {
+        try (Store store = openStore(box)) {
+            Folder folder = store.getFolder(box.folder());
             if (!folder.exists()) {
-                throw new IllegalStateException("folder/label '" + cfg.emailFolder + "' does not exist");
+                throw new IllegalStateException("folder/label '" + box.folder() + "' does not exist");
             }
             folder.open(Folder.READ_ONLY);
             try {
-                return unreadFromSender(folder, cfg.emailFrom).size();
+                return unreadFromSender(folder, box.from()).size();
             } finally {
                 folder.close(false);
             }
@@ -146,18 +150,18 @@ public final class EmailSignalReader {
         String json = findSignalJson(extractText(m));
         m.setFlag(Flags.Flag.SEEN, true);
         if (json == null) {
-            LOG.info("Email alerts: '{}' has no signal JSON (set the indicator's alert format to JSON); skipped", subject);
+            LOG.info("Email alerts [{}]: '{}' has no signal JSON (set the indicator's alert format to JSON); skipped", box.name(), subject);
             return;
         }
         TransactionWrapper<String> r = onSignal.apply(json);
         if (r.hasErrors()) {
-            LOG.warn("Email alerts: '{}' rejected: {}", subject, r.getErrors());
+            LOG.warn("Email alerts [{}]: '{}' rejected: {}", box.name(), subject, r.getErrors());
         } else {
-            LOG.info("Email alerts: '{}' -> {}", subject, r.getData());
+            LOG.info("Email alerts [{}]: '{}' -> {}", box.name(), subject, r.getData());
         }
     }
 
-    private Store openStore() throws Exception {
+    private static Store openStore(AppConfig.Mailbox box) throws Exception {
         Properties props = new Properties();
         props.put("mail.store.protocol", "imaps");
         props.put("mail.imaps.connectiontimeout", "15000");
@@ -169,7 +173,7 @@ public final class EmailSignalReader {
                 .forEach(k -> props.put(k, System.getProperty(k)));
         Session session = Session.getInstance(props);
         Store store = session.getStore("imaps");
-        store.connect(cfg.emailHost, cfg.emailPort, cfg.emailUser, cfg.emailPassword);
+        store.connect(box.host(), box.port(), box.user(), box.password());
         return store;
     }
 
