@@ -63,6 +63,11 @@ class EmailSignalReaderTest {
         assertEquals(List.of(JSON), received);
         assertEquals(0, reader.poll(), "a handled email is marked read and not processed twice");
         assertEquals(1, unreadFrom("friend@example.com", box), "other mail is left untouched");
+
+        AppConfig.Mailbox wrongFolder = new AppConfig.Mailbox("me", box.host(), box.port(), box.user(), box.password(),
+                "TradingView", box.from(), null);
+        Exception e = assertThrows(Exception.class, () -> EmailSignalReader.countUnread(wrongFolder));
+        assertTrue(e.getMessage().contains("Folders the bot can see: INBOX"), e.getMessage());
     }
 
     private static void deliver(String from, String subject, String body) throws Exception {

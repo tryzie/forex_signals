@@ -90,7 +90,7 @@ public final class EmailSignalReader {
         try (Store store = openStore(box)) {
             Folder folder = store.getFolder(box.folder());
             if (!folder.exists()) {
-                throw new IllegalStateException("folder/label '" + box.folder() + "' does not exist");
+                throw new IllegalStateException(missingFolder(store, box.folder()));
             }
             folder.open(Folder.READ_WRITE);
             try {
@@ -110,7 +110,7 @@ public final class EmailSignalReader {
         try (Store store = openStore(box)) {
             Folder folder = store.getFolder(box.folder());
             if (!folder.exists()) {
-                throw new IllegalStateException("folder/label '" + box.folder() + "' does not exist");
+                throw new IllegalStateException(missingFolder(store, box.folder()));
             }
             folder.open(Folder.READ_ONLY);
             try {
@@ -119,6 +119,23 @@ public final class EmailSignalReader {
                 folder.close(false);
             }
         }
+    }
+
+    /** "folder/label 'X' does not exist. Folders the bot can see: INBOX, [Gmail]/All Mail, ..." */
+    private static String missingFolder(Store store, String wanted) {
+        StringBuilder sb = new StringBuilder("folder/label '" + wanted + "' does not exist. Folders the bot can see: ");
+        try {
+            java.util.List<String> names = new java.util.ArrayList<>();
+            for (Folder f : store.getDefaultFolder().list("*")) {
+                if ((f.getType() & Folder.HOLDS_MESSAGES) != 0) {
+                    names.add(f.getFullName());
+                }
+            }
+            sb.append(names.isEmpty() ? "(none)" : String.join(", ", names));
+        } catch (Exception e) {
+            sb.append("(could not list: ").append(e.getMessage()).append(')');
+        }
+        return sb.toString();
     }
 
     /**
