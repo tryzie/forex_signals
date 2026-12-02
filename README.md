@@ -167,6 +167,40 @@ Webhooks need a paid TradingView plan.
 
 ---
 
+## 4b. Free TradingView plan: email alerts instead of webhooks
+
+Webhooks need a paid TradingView plan, but email alerts are free. TradingView emails each alert, with the indicator's JSON message inside, to your **TradingView account's email address**. The bot checks that mailbox over IMAP every 20 seconds, takes the signal out, marks the email read, and handles it exactly like a webhook: database, Telegram, cTrader.
+
+With email you don't need the Cloudflare tunnel or HTTPS, because the bot only makes outgoing connections.
+
+**Gmail set-up**
+1. Find which email your TradingView account uses (TradingView → profile → Settings).
+2. In that Google account, turn on **2-Step Verification**, then create an **App password** at <https://myaccount.google.com/apppasswords> (name it "SMT bot"). Google shows a 16-letter password once; that is the bot's `PASSWORD`, not your normal Gmail password.
+3. In Gmail, create a filter: **From** `noreply@tradingview.com` → **Apply the label** `TradingView`. The bot then reads only that label.
+4. If your Gmail settings show an **IMAP access** option (Settings → See all settings → Forwarding and POP/IMAP), make sure it is enabled.
+
+**conf.xml** (add this block if your conf.xml was created before it existed; it is in `conf.example.xml`):
+```xml
+<EMAIL_ALERTS ENABLED="YES">
+  <HOST>imap.gmail.com</HOST>
+  <PORT>993</PORT>
+  <USERNAME TYPE="PLAIN">you@gmail.com</USERNAME>
+  <PASSWORD TYPE="PLAIN">your-16-letter-app-password</PASSWORD>
+  <FOLDER>TradingView</FOLDER>
+  <FROM>tradingview.com</FROM>
+  <POLL SECONDS="20"/>
+  <MAX_SIGNAL_AGE SECONDS="600"/>
+</EMAIL_ALERTS>
+```
+Check it logs in. This changes nothing in the mailbox:
+```bash
+java -jar target/smt-cisd-bot.jar --test-email
+```
+
+**TradingView alert:** in the alert's **Notifications** tab, tick **Send email** instead of Webhook URL. Everything else is the same (Condition: SMT-CISD → Any alert() function call; one alert per chart timeframe).
+
+Email is slower than a webhook, so email signals may be up to `MAX_SIGNAL_AGE` (default 600 s) old before they are posted to Telegram without being traded. If the mailbox can't be read 3 times in a row, Telegram reports 🔴 Email alerts.
+
 ## 5. Auto-execution on Pepperstone cTrader (optional)
 
 Turn this on only after the Telegram signals match how you trade. **Start with DEMO.**
@@ -231,7 +265,7 @@ GROUP BY s.model;
 ## 7. Endpoints
 | Method | Path | |
 |---|---|---|
-| POST | `/api/rest/webhook/tradingview` | TradingView alerts |
+| POST | `/api/rest/webhook/tradingview` | TradingView alerts (paid plan; free plan uses email, section 4b) |
 | GET | `/api/rest/health` | Status, Telegram bot count, cTrader connection |
 
 ## 8. Settings reference (`<RISK>`)

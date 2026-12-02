@@ -8,6 +8,7 @@ import com.smtbot.ctrader.CTraderClient;
 import com.smtbot.ctrader.CTraderTrader;
 import com.smtbot.db.Database;
 import com.smtbot.db.TradeRepository;
+import com.smtbot.services.EmailSignalReader;
 import com.smtbot.services.SignalService;
 import com.smtbot.services.TelegramService;
 import io.undertow.Handlers;
@@ -35,11 +36,13 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         String confPath = "conf.xml";
         boolean testTelegram = false;
+        boolean testEmail = false;
         boolean encryptOnly = false;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--conf" -> confPath = args[++i];
                 case "--test-telegram" -> testTelegram = true;
+                case "--test-email" -> testEmail = true;
                 case "--encrypt-only" -> encryptOnly = true;
                 default -> {
                     System.err.println("Unknown argument: " + args[i]);
@@ -64,6 +67,9 @@ public final class Main {
         TelegramService telegram = new TelegramService(cfg);
         if (testTelegram) {
             System.exit(runTelegramTest(telegram) ? 0 : 1);
+        }
+        if (testEmail) {
+            System.exit(runEmailTest(cfg) ? 0 : 1);
         }
 
         Database db;
@@ -90,6 +96,11 @@ public final class Main {
             ctrader.start();
         }
 
+        final EmailSignalReader email = cfg.emailEnabled ? new EmailSignalReader(cfg, service::handleEmail, telegram) : null;
+        if (email != null) {
+            email.start();
+        }
+
         final CTraderClient ct = ctrader;
         String base = cfg.restBasePath;
         RoutingHandler routes = Handlers.routing()
@@ -99,6 +110,7 @@ public final class Main {
                     h.put("status", "UP");
                     h.put("telegramBots", telegram.botCount());
                     h.put("execution", cfg.ctraderEnabled ? cfg.ctraderEnvironment : "OFF");
+                    h.put("emailAlerts", cfg.emailEnabled);
                     if (ct != null) {
                         h.put("ctraderConnected", ct.isReady());
                     }
@@ -123,14 +135,19 @@ public final class Main {
             LOG.info("POST {}/webhook/tradingview", url);
             LOG.info("GET  {}/health", url);
         }
-        LOG.info("Started. Telegram bots: {}. Execution: {}", telegram.botCount(),
-                cfg.ctraderEnabled ? "cTrader " + cfg.ctraderEnvironment : "OFF (signals only)");
-        telegram.broadcastAll("🚀 SMT + CISD bot started\nExecution: "
+        LOG.info("Started. Telegram bots: {}. Email alerts: {}. Execution: {}", telegram.botCount(),
+                cfg.emailEnabled ? "ON" : "OFF", cfg.ctraderEnabled ? "cTrader " + cfg.ctraderEnvironment : "OFF (signals only)");
+        telegram.broadcastAll("🚀 SMT + CISD bot started\nSignals from: "
+                + (cfg.emailEnabled ? "TradingView email (" + TelegramService.esc(cfg.emailFolder) + ") + webhook" : "webhook")
+                + "\nExecution: "
                 + (cfg.ctraderEnabled ? "cTrader " + cfg.ctraderEnvironment + " (" + cfg.riskPercent + "% risk)" : "OFF, signals only"));
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             LOG.info("Shutting down");
             server.stop();
+            if (email != null) {
+                email.stop();
+            }
             // Let an order in flight finish and be stored before cTrader and the pool go away.
             service.shutdown(30);
             if (ct != null) {
@@ -139,6 +156,23 @@ public final class Main {
             telegram.shutdown(10);
             db.close();
         }));
+    }
+
+    /** Logs in to the mailbox and counts unread TradingView emails, without reading or changing them. */
+    private static boolean runEmailTest(AppConfig cfg) {
+        if (!cfg.emailEnabled) {
+            System.out.println("EMAIL_ALERTS is not enabled in conf.xml");
+            return false;
+        }
+        try {
+            int n = EmailSignalReader.countUnread(cfg);
+            System.out.println("OK: logged in to " + cfg.emailHost + ", folder '" + cfg.emailFolder + "' has "
+                    + n + " unread email(s) from " + cfg.emailFrom);
+            return true;
+        } catch (Exception e) {
+            System.out.println("FAILED: " + e.getMessage());
+            return false;
+        }
     }
 
     private static boolean runTelegramTest(TelegramService telegram) {

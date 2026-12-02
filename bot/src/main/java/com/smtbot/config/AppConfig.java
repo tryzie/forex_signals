@@ -56,6 +56,17 @@ public final class AppConfig {
     public boolean trustProxyHeader;
     public Set<String> allowedIps = Set.of();
 
+    // Email alerts (free TradingView plan: alerts arrive by email, read over IMAP)
+    public boolean emailEnabled;
+    public String emailHost;
+    public int emailPort;
+    public String emailUser;
+    public String emailPassword;
+    public String emailFolder;
+    public String emailFrom;
+    public int emailPollSeconds;
+    public long emailMaxSignalAgeSeconds;
+
     // Telegram
     public String telegramApiBase;
     public List<TelegramBot> telegramBots = new ArrayList<>();
@@ -110,6 +121,18 @@ public final class AppConfig {
         c.ipFilterEnabled = yes(val(doc, "/API/WEBHOOK/ALLOWED_IPS/@ENABLED", "NO"));
         c.trustProxyHeader = yes(val(doc, "/API/WEBHOOK/ALLOWED_IPS/@TRUST_PROXY_HEADER", "NO"));
         c.allowedIps = csv(val(doc, "/API/WEBHOOK/ALLOWED_IPS", ""), false);
+
+        c.emailEnabled = yes(val(doc, "/API/EMAIL_ALERTS/@ENABLED", "NO"));
+        c.emailHost = val(doc, "/API/EMAIL_ALERTS/HOST", "imap.gmail.com");
+        c.emailPort = intVal(doc, "/API/EMAIL_ALERTS/PORT", 993);
+        c.emailFolder = val(doc, "/API/EMAIL_ALERTS/FOLDER", "INBOX");
+        c.emailFrom = val(doc, "/API/EMAIL_ALERTS/FROM", "tradingview.com");
+        c.emailPollSeconds = Math.max(10, intVal(doc, "/API/EMAIL_ALERTS/POLL/@SECONDS", 20));
+        c.emailMaxSignalAgeSeconds = intVal(doc, "/API/EMAIL_ALERTS/MAX_SIGNAL_AGE/@SECONDS", 600);
+        if (c.emailEnabled) {
+            c.emailUser = required(doc, "/API/EMAIL_ALERTS/USERNAME");
+            c.emailPassword = required(doc, "/API/EMAIL_ALERTS/PASSWORD");
+        }
 
         c.telegramApiBase = trimSlash(val(doc, "/API/TELEGRAM/@API_BASE", "https://api.telegram.org"));
         for (Element bot : ConfXMLHandler.readElements(doc, "/API/TELEGRAM/BOT")) {

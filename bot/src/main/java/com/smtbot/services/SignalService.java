@@ -56,6 +56,15 @@ public final class SignalService implements CTraderClient.Listener {
             LOG.warn("Webhook from {} rejected: IP not in ALLOWED_IPS", remoteIp);
             return TransactionWrapper.error(403, "forbidden");
         }
+        return handleSignal(body, remoteIp, cfg.maxSignalAgeSeconds);
+    }
+
+    /** A signal found in a TradingView alert email. Email is slower than a webhook, so it has its own age limit. */
+    public TransactionWrapper<String> handleEmail(String body) {
+        return handleSignal(body, "email", cfg.emailMaxSignalAgeSeconds);
+    }
+
+    private TransactionWrapper<String> handleSignal(String body, String remoteIp, long maxAgeSeconds) {
         JsonNode node;
         try {
             node = JSON.readTree(body);
@@ -96,13 +105,13 @@ public final class SignalService implements CTraderClient.Listener {
         }
 
         long ageSec = signal.sentAt() > 0 ? (System.currentTimeMillis() - signal.sentAt()) / 1000 : 0;
-        boolean stale = ageSec > cfg.maxSignalAgeSeconds;
+        boolean stale = ageSec > maxAgeSeconds;
         LOG.info("Signal #{} {} {} {} entry {} sl {} tp {}{}", signalId, signal.side(), signal.symbol(), signal.model(),
                 signal.entry(), signal.stopLoss(), signal.takeProfit(), stale ? " (stale " + ageSec + "s)" : "");
 
         String execNote;
         if (stale) {
-            execNote = "⏱ Not executed: alert is " + ageSec + "s old (MAX_SIGNAL_AGE " + cfg.maxSignalAgeSeconds + "s)";
+            execNote = "⏱ Not executed: alert is " + ageSec + "s old (limit " + maxAgeSeconds + "s)";
         } else if (trader == null) {
             execNote = "Signal only (auto-execution is off)";
         } else if (!cfg.allowedModels.contains(signal.model())) {

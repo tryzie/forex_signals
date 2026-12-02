@@ -1,0 +1,217 @@
+package com.smtbot.services;
+
+import com.smtbot.config.AppConfig;
+import com.smtbot.utils.TransactionWrapper;
+import jakarta.mail.BodyPart;
+import jakarta.mail.Flags;
+import jakarta.mail.Folder;
+import jakarta.mail.Message;
+import jakarta.mail.Multipart;
+import jakarta.mail.Part;
+import jakarta.mail.Session;
+import jakarta.mail.Store;
+import jakarta.mail.search.FlagTerm;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * For the free TradingView plan (no webhooks): TradingView emails each alert, with the
+ * indicator's JSON message in the body. This reads unread emails from TradingView over IMAP,
+ * passes the JSON to SignalService#handleEmail and marks them read.
+ */
+public final class EmailSignalReader {
+
+    private static final Logger LOG = LoggerFactory.getLogger(EmailSignalReader.class);
+    /** The indicator's alert JSON is flat (no nested objects) and always has "secret". */
+    private static final Pattern SIGNAL_JSON = Pattern.compile("\\{[^{}]*\"secret\"[^{}]*\\}", Pattern.DOTALL);
+    private static final int ALERT_AFTER_FAILURES = 3;
+
+    private final AppConfig cfg;
+    private final Function<String, TransactionWrapper<String>> onSignal;
+    private final TelegramService telegram;
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "email-reader");
+        t.setDaemon(true);
+        return t;
+    });
+    private int failures;
+
+    /** @param onSignal normally {@code signalService::handleEmail} */
+    public EmailSignalReader(AppConfig cfg, Function<String, TransactionWrapper<String>> onSignal, TelegramService telegram) {
+        this.cfg = cfg;
+        this.onSignal = onSignal;
+        this.telegram = telegram;
+    }
+
+    public void start() {
+        LOG.info("Email alerts: checking {} folder '{}' every {}s for mail from {}",
+                cfg.emailHost, cfg.emailFolder, cfg.emailPollSeconds, cfg.emailFrom);
+        scheduler.scheduleWithFixedDelay(this::pollSafely, 2, cfg.emailPollSeconds, TimeUnit.SECONDS);
+    }
+
+    public void stop() {
+        scheduler.shutdownNow();
+    }
+
+    private void pollSafely() {
+        try {
+            int n = poll();
+            if (failures >= ALERT_AFTER_FAILURES) {
+                telegram.broadcastAll("🟢 Email alerts: mailbox reachable again");
+            }
+            failures = 0;
+            if (n > 0) {
+                LOG.info("Email alerts: processed {} TradingView email(s)", n);
+            }
+        } catch (Exception e) {
+            failures++;
+            LOG.warn("Email alerts: mailbox check failed ({}x): {}", failures, e.toString());
+            if (failures == ALERT_AFTER_FAILURES) {
+                telegram.broadcastAll("🔴 Email alerts: cannot read the mailbox (" + TelegramService.esc(e.getMessage())
+                        + "). TradingView signals are not arriving. Check EMAIL_ALERTS in conf.xml.");
+            }
+        }
+    }
+
+    /** One mailbox check. Returns the number of TradingView emails handled. Also used by --test-email. */
+    public int poll() throws Exception {
+        try (Store store = openStore()) {
+            Folder folder = store.getFolder(cfg.emailFolder);
+            if (!folder.exists()) {
+                throw new IllegalStateException("folder/label '" + cfg.emailFolder + "' does not exist");
+            }
+            folder.open(Folder.READ_WRITE);
+            try {
+                java.util.List<Message> unread = unreadFromSender(folder, cfg.emailFrom);
+                for (Message m : unread) {
+                    handle(m);
+                }
+                return unread.size();
+            } finally {
+                folder.close(false);
+            }
+        }
+    }
+
+    /** Read-only check for --test-email: logs in and counts unread TradingView emails. */
+    public static int countUnread(AppConfig cfg) throws Exception {
+        try (Store store = new EmailSignalReader(cfg, null, null).openStore()) {
+            Folder folder = store.getFolder(cfg.emailFolder);
+            if (!folder.exists()) {
+                throw new IllegalStateException("folder/label '" + cfg.emailFolder + "' does not exist");
+            }
+            folder.open(Folder.READ_ONLY);
+            try {
+                return unreadFromSender(folder, cfg.emailFrom).size();
+            } finally {
+                folder.close(false);
+            }
+        }
+    }
+
+    /**
+     * Unread messages whose From address contains {@code from}. The server filters on unread;
+     * the sender is checked here because IMAP FROM search is substring-based on some servers
+     * (Gmail) and exact on others.
+     */
+    private static java.util.List<Message> unreadFromSender(Folder folder, String from) throws Exception {
+        String needle = from.toLowerCase(java.util.Locale.ROOT);
+        java.util.List<Message> out = new java.util.ArrayList<>();
+        for (Message m : folder.search(new FlagTerm(new Flags(Flags.Flag.SEEN), false))) {
+            jakarta.mail.Address[] senders = m.getFrom();
+            if (senders == null) {
+                continue;
+            }
+            for (jakarta.mail.Address a : senders) {
+                String addr = a instanceof jakarta.mail.internet.InternetAddress ia ? ia.getAddress() : a.toString();
+                if (addr != null && addr.toLowerCase(java.util.Locale.ROOT).contains(needle)) {
+                    out.add(m);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private void handle(Message m) throws Exception {
+        String subject = m.getSubject();
+        String json = findSignalJson(extractText(m));
+        m.setFlag(Flags.Flag.SEEN, true);
+        if (json == null) {
+            LOG.info("Email alerts: '{}' has no signal JSON (set the indicator's alert format to JSON); skipped", subject);
+            return;
+        }
+        TransactionWrapper<String> r = onSignal.apply(json);
+        if (r.hasErrors()) {
+            LOG.warn("Email alerts: '{}' rejected: {}", subject, r.getErrors());
+        } else {
+            LOG.info("Email alerts: '{}' -> {}", subject, r.getData());
+        }
+    }
+
+    private Store openStore() throws Exception {
+        Properties props = new Properties();
+        props.put("mail.store.protocol", "imaps");
+        props.put("mail.imaps.connectiontimeout", "15000");
+        props.put("mail.imaps.timeout", "30000");
+        props.put("mail.imaps.ssl.checkserveridentity", "true");
+        // Any -Dmail.* JVM option overrides the defaults above (e.g. a mail server with its own certificate).
+        System.getProperties().stringPropertyNames().stream()
+                .filter(k -> k.startsWith("mail."))
+                .forEach(k -> props.put(k, System.getProperty(k)));
+        Session session = Session.getInstance(props);
+        Store store = session.getStore("imaps");
+        store.connect(cfg.emailHost, cfg.emailPort, cfg.emailUser, cfg.emailPassword);
+        return store;
+    }
+
+    // ------------------------------------------------------------------ parsing
+
+    /** Plain-text parts are preferred; HTML is stripped to text if that is all there is. */
+    static String extractText(Part p) throws Exception {
+        StringBuilder plain = new StringBuilder();
+        StringBuilder html = new StringBuilder();
+        collect(p, plain, html);
+        return plain.length() > 0 ? plain.toString() : htmlToText(html.toString());
+    }
+
+    private static void collect(Part p, StringBuilder plain, StringBuilder html) throws Exception {
+        if (p.isMimeType("text/plain")) {
+            plain.append(p.getContent()).append('\n');
+        } else if (p.isMimeType("text/html")) {
+            html.append(p.getContent()).append('\n');
+        } else if (p.isMimeType("multipart/*")) {
+            Multipart mp = (Multipart) p.getContent();
+            for (int i = 0; i < mp.getCount(); i++) {
+                BodyPart bp = mp.getBodyPart(i);
+                collect(bp, plain, html);
+            }
+        }
+    }
+
+    static String htmlToText(String html) {
+        String text = html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ")
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("<[^>]+>", " ");
+        return text.replace("&quot;", "\"").replace("&#34;", "\"").replace("&#x22;", "\"")
+                .replace("&#39;", "'").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&nbsp;", " ").replace("&amp;", "&");
+    }
+
+    /** The first {...} object containing "secret", with any line wrapping removed. Null if none. */
+    static String findSignalJson(String text) {
+        if (text == null) {
+            return null;
+        }
+        Matcher m = SIGNAL_JSON.matcher(text);
+        return m.find() ? m.group().replaceAll("[\\r\\n]+", "") : null;
+    }
+}
